@@ -40,7 +40,8 @@ function prepare(ws, arm, opt) {
   if (arm.startsWith('org')) {
     // 組織の側にだけポリシーを置く。モデルと推論設定は単一の側と同じにする。
     writeFileSync(join(ws, 'agent-org.policy.json'), JSON.stringify({
-      engines: { claude: { model: opt.model, effort: opt.effort } },
+      // --exec-model があれば、委任先の既定のモデルだけを替える（統括と検証は --model のまま）
+      engines: { claude: { model: opt['exec-model'] || opt.model, effort: opt.effort } },
       required_checks: ['npm test'],
       budget_usd: 3, run_budget_usd: 12, max_launches: 12, timeout_sec: 900,
     }, null, 2) + '\n');
@@ -52,7 +53,7 @@ function launch(ws, arm, prompt, opt, killAfterSec) {
   const common = ['--model', opt.model, '--effort', opt.effort, '--permission-mode', 'acceptEdits', '--output-format', 'json'];
   const argv = arm === 'single'
     ? ['-p', prompt + UNATTENDED, ...common, '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', '--max-budget-usd', '5']
-    : ['-p', `/agent-org:orchestrate ${arm === 'org-m2' ? FORCE_M2 : ''}${prompt}${UNATTENDED}`, ...common, '--plugin-dir', PLUGIN, '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'Skill', '--max-budget-usd', '5'];
+    : ['-p', `/agent-org:orchestrate ${arm === 'org-m2' ? FORCE_M2 : ''}${arm === 'org-m2' && opt['exec-model'] ? `（評価の条件: verify には --model ${opt.model} を付ける）\n` : ''}${prompt}${UNATTENDED}`, ...common, '--plugin-dir', PLUGIN, '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'Skill', '--max-budget-usd', '5'];
   return new Promise((done) => {
     const t0 = Date.now();
     const env = { ...process.env };
