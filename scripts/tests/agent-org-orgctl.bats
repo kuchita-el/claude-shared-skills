@@ -19,6 +19,7 @@ setup() {
   export PATH="$BIN:$PATH"
   export AGENT_ORG_USER_POLICY="$BATS_TEST_TMPDIR/no-user-policy.json"
   export STUB_LOG="$BATS_TEST_TMPDIR/stub.log"
+  export AGENT_ORG_WORKTREE_ROOT="$BATS_TEST_TMPDIR/wt"
   unset AGENT_ORG_DEPTH STUB_WRITE STUB_RESULT STUB_SLEEP STUB_VERDICT STUB_OUTSIDE STUB_EXIT
   cd "$REPO"
   git init -q
@@ -221,7 +222,15 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   [ "$(field pass)" = 'true' ]
   # 検証者にも深さ 1 が渡り、使い捨ての worktree で動く
   tail -1 "$STUB_LOG" | grep -q '"depth":"1"'
-  tail -1 "$STUB_LOG" | grep -q 'agent-org/verify/t4-'
+  tail -1 "$STUB_LOG" | grep -q "$AGENT_ORG_WORKTREE_ROOT/.*/verify/t4-"
+}
+
+@test "worktree と検証の写しを、統括の作業ツリーの外に置く" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  org delegate t1 --engine claude
+  org verify t1 --engine claude
+  [ -z "$(find . -path ./.git -prune -o -name new.txt -print)" ]
+  grep -q "\"cwd\":\"$AGENT_ORG_WORKTREE_ROOT/" "$STUB_LOG"
 }
 
 @test "客観ゲートが落ちたら検証者を起動しない" {
@@ -284,7 +293,7 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   org register "$BATS_TEST_TMPDIR/t1.json"
   org delegate t1 --engine claude
   org verify t1 --engine claude
-  (cd .agent-org/worktrees/t1 && echo more >>src/new.txt && git -c user.name=t -c user.email=t@t commit -qam more)
+  (cd "$AGENT_ORG_WORKTREE_ROOT"/*/worktrees/t1 && echo more >>src/new.txt && git -c user.name=t -c user.email=t@t commit -qam more)
   org integrate t1
   [ "$status" -eq 2 ]
   [[ "$output" == *"moved after verification"* ]]

@@ -18,7 +18,7 @@ LLM が担うのは判断だけである。隔離・起動・台帳・ゲート�
 
 ## 前提
 
-- git のリポジトリの中で使う。`orgctl` は、作業ツリーの根の `.agent-org/` に台帳と worktree を作り、`.git/info/exclude` で追跡から外す。
+- git のリポジトリの中で使う。`orgctl` は、作業ツリーの根の `.agent-org/` に台帳を作り、`.git/info/exclude` で追跡から外す。worktree と検証の写しは、作業ツリーの外の `~/.cache/agent-org/`（`XDG_CACHE_HOME`・`AGENT_ORG_WORKTREE_ROOT` で変更可）に作る。
 - 実行基盤として、`claude`（Claude Code）と `codex`（Codex CLI）のどちらか、または両方が `PATH` に在り、認証済みであること。
 - Claude Code を実行者・検証者に使うには、Claude Code のサンドボックスが要る。Linux では `bubblewrap` と `socat` を入れる（macOS は不要）。使えない環境では、`orgctl` は Claude の起動を拒む（下の「保証の表」）。
 

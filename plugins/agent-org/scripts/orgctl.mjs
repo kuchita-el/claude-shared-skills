@@ -144,7 +144,10 @@ function context(cwd = process.cwd()) {
   const ex = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
   if (!ex.split('\n').includes('/.agent-org/')) appendFileSync(exclude, (ex && !ex.endsWith('\n') ? '\n' : '') + '/.agent-org/\n');
   const { policy, sources, drift } = loadPolicy(root);
-  return { root, home, runs, policy, policySources: sources, policyDrift: drift, depth: Number(process.env.AGENT_ORG_DEPTH || 0) };
+  // worktree と検証の写しは、作業ツリーの外に置く。作業ツリーを再帰的に走査する道具（テストの実行器など）が、写しを拾わないようにするためである。
+  const cacheBase = process.env.AGENT_ORG_WORKTREE_ROOT || join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'agent-org');
+  const work = join(cacheBase, sha256(root).slice(0, 12));
+  return { root, home, runs, work, policy, policySources: sources, policyDrift: drift, depth: Number(process.env.AGENT_ORG_DEPTH || 0) };
 }
 
 function taskDir(ctx, id) {
@@ -538,7 +541,7 @@ async function cmdDelegate(args) {
   try {
     if (!state.worktree || !existsSync(state.worktree)) {
       state.branch = `agent-org/${task.id}`;
-      state.worktree = join(ctx.home, 'worktrees', task.id);
+      state.worktree = join(ctx.work, 'worktrees', task.id);
       mkdirSync(dirname(state.worktree), { recursive: true });
       const hasBranch = git(['rev-parse', '--verify', '--quiet', `refs/heads/${state.branch}`], ctx.root, { allowFail: true }).ok;
       git(hasBranch ? ['worktree', 'add', state.worktree, state.branch] : ['worktree', 'add', '-b', state.branch, state.worktree, state.base], ctx.root);
@@ -614,7 +617,7 @@ function cmdGate(args) {
   const { dir, state, task, ctx } = loadState(base, args._[0]);
   const attemptDir = join(dir, `gate-${Date.now()}`);
   mkdirSync(attemptDir, { recursive: true });
-  const scratch = join(ctx.home, 'verify', `${task.id}-gate`);
+  const scratch = join(ctx.work, 'verify', `${task.id}-gate`);
   try {
     const target = prepareScratch(ctx, state, scratch, attemptDir);
     const g = runGate(ctx, task, scratch, state.base);
@@ -638,7 +641,7 @@ async function cmdVerify(args) {
   const n = ++state.verify_attempts;
   const attemptDir = join(dir, `verify-${n}`);
   mkdirSync(attemptDir, { recursive: true });
-  const scratch = join(ctx.home, 'verify', `${task.id}-${n}`);
+  const scratch = join(ctx.work, 'verify', `${task.id}-${n}`);
   try {
     const target = prepareScratch(ctx, state, scratch, attemptDir);
     const g = runGate(ctx, task, scratch, state.base);
