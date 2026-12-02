@@ -87,7 +87,7 @@ function grade(ws, taskDir) {
 
 function ledger(ws) {
   const runs = join(ws, '.agent-org/runs');
-  if (!existsSync(runs)) return { tasks: 0, launches: 0, cost: 0, modes: 'none' };
+  if (!existsSync(runs)) return { tasks: 0, gates: 0, gates_ok: 0, launches: 0, cost: 0, modes: 'none' };
   const totals = existsSync(join(runs, '.totals.json')) ? JSON.parse(readFileSync(join(runs, '.totals.json'), 'utf8')) : { launches: 0, cost_usd: 0 };
   const states = readdirSync(runs).filter((d) => !d.startsWith('.') && existsSync(join(runs, d, 'state.json'))).map((d) => JSON.parse(readFileSync(join(runs, d, 'state.json'), 'utf8')));
   const delegated = states.filter((s) => s.exec_attempts > 0).length;
@@ -100,7 +100,14 @@ function ledger(ws) {
       if (existsSync(p)) { const v = JSON.parse(readFileSync(p, 'utf8')); if (!v.pass) verifyFails.push(`${s.id}#${i}: ${v.reasons.slice(0, 3).join(' / ')}`); }
     }
   }
-  return { tasks: states.length, delegated, verified, launches: totals.launches, cost: totals.cost_usd, fix_loops: fixLoops, verify_fails: verifyFails, phases: states.map((s) => `${s.id}:${s.phase}`) };
+  // M0 の完了条件の gate は phase を変えないので、出来事から数える
+  let gates = 0, gatesOk = 0;
+  for (const s of states) {
+    const ev = join(runs, s.id, 'events.jsonl');
+    if (!existsSync(ev)) continue;
+    for (const line of readFileSync(ev, 'utf8').split('\n').filter(Boolean)) { const e = JSON.parse(line); if (e.type === 'gate') { gates++; if (e.ok) gatesOk++; } }
+  }
+  return { tasks: states.length, gates, gates_ok: gatesOk, delegated, verified, launches: totals.launches, cost: totals.cost_usd, fix_loops: fixLoops, verify_fails: verifyFails, phases: states.map((s) => `${s.id}:${s.phase}`) };
 }
 
 async function one(opt, task, arm, rep) {
@@ -145,15 +152,15 @@ async function pool(items, n, fn) {
 function report(out) {
   const recs = readdirSync(out).filter((d) => existsSync(join(out, d, 'record.json'))).map((d) => JSON.parse(readFileSync(join(out, d, 'record.json'), 'utf8')));
   recs.sort((a, b) => (a.task + a.arm + a.rep).localeCompare(b.task + b.arm + b.rep));
-  const rows = ['| タスク | 構成 | 反復 | 成功 | 隠しテスト | 全テスト失敗 | 費用 USD | 秒 | 組織: 委任/検証/修正ループ/起動 |', '|---|---|---|---|---|---|---|---|---|'];
+  const rows = ['| タスク | 構成 | 反復 | 成功 | 隠しテスト | 全テスト失敗 | 費用 USD | 秒 | 組織: 登録/ゲート合格/委任/検証/修正ループ/起動 |', '|---|---|---|---|---|---|---|---|---|'];
   for (const r of recs) {
-    const l = r.ledger ? `${r.ledger.delegated ?? 0}/${r.ledger.verified ?? 0}/${r.ledger.fix_loops ?? 0}/${r.ledger.launches ?? 0}` : '-';
+    const l = r.ledger ? `${r.ledger.tasks ?? 0}/${r.ledger.gates_ok ?? '?'}/${r.ledger.delegated ?? 0}/${r.ledger.verified ?? 0}/${r.ledger.fix_loops ?? 0}/${r.ledger.launches ?? 0}` : '-';
     rows.push(`| ${r.task} | ${r.arm} | ${r.rep} | ${r.success ? '○' : '×'} | ${r.hidden_pass}/${r.hidden_pass + r.hidden_fail} | ${r.all_fail} | ${r.cost_usd} | ${r.seconds} | ${l} |`);
   }
   const by = {};
-  for (const r of recs) { const k = r.arm; by[k] ??= { n: 0, ok: 0, hp: 0, ht: 0, cost: 0, sec: 0 }; const b = by[k]; b.n++; b.ok += r.success ? 1 : 0; b.hp += r.hidden_pass; b.ht += r.hidden_pass + r.hidden_fail; b.cost += r.cost_usd; b.sec += r.seconds; }
-  rows.push('', '| 構成 | 実行数 | 成功 | 隠しテスト合格 | 費用合計 USD | 平均秒 |', '|---|---|---|---|---|---|');
-  for (const [k, b] of Object.entries(by)) rows.push(`| ${k} | ${b.n} | ${b.ok} | ${b.hp}/${b.ht} | ${Math.round(b.cost * 100) / 100} | ${Math.round(b.sec / b.n)} |`);
+  for (const r of recs) { const k = r.arm; by[k] ??= { n: 0, ok: 0, hp: 0, ht: 0, ev: 0, cost: 0, sec: 0 }; const b = by[k]; b.n++; b.ev += r.ledger && ((r.ledger.gates_ok ?? 0) > 0 || (r.ledger.phases || []).some((p) => /:(passed|integrated)$/.test(p))) ? 1 : 0; b.ok += r.success ? 1 : 0; b.hp += r.hidden_pass; b.ht += r.hidden_pass + r.hidden_fail; b.cost += r.cost_usd; b.sec += r.seconds; }
+  rows.push('', '| 構成 | 実行数 | 成功 | 隠しテスト合格 | orgctl の合格を経た実行 | 費用合計 USD | 平均秒 |', '|---|---|---|---|---|---|---|');
+  for (const [k, b] of Object.entries(by)) rows.push(`| ${k} | ${b.n} | ${b.ok} | ${b.hp}/${b.ht} | ${k.startsWith('org') ? b.ev : '-'} | ${Math.round(b.cost * 100) / 100} | ${Math.round(b.sec / b.n)} |`);
   return rows.join('\n');
 }
 
