@@ -36,7 +36,7 @@ allowed-tools:
 
 ### 0. 再開の確認
 
-`orgctl status` を実行する。`interrupted` のタスクがあれば、それを続きとして扱う（同じ ID で `delegate` / `verify` をやり直す）。`orgctl doctor` で、使える実行基盤とサンドボックスを確かめる。
+`orgctl status` を実行する。`interrupted` のタスクがあれば、それを続きとして扱う（同じ ID で `delegate` / `verify` をやり直す）。`orgctl doctor` で、使える実行基盤（`usable` が true のもの）とサンドボックスを確かめる。`usable` が false のエンジンは選ばない。
 
 ### 1. 受入基準を確定する
 

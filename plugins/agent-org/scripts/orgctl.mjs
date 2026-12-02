@@ -279,6 +279,24 @@ function cmdRegister(args) {
 }
 
 // ---------- アダプタ ----------
+// 実行基盤が使えるか（無効にされていないか、認証済みか）を、起動の前に速く確かめる。
+// 認証の無い CLI は、通信のやり直しで時間の上限まで止まることがある（codex exec で実測）。
+export function engineUsable(engine, policy) {
+  if (policy.engines?.[engine]?.enabled === false) return { ok: false, reason: `engine ${engine} is disabled by the policy` };
+  const bin = process.env[`AGENT_ORG_${engine.toUpperCase()}_BIN`] || engine;
+  if (engine === 'codex' && (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY)) return { ok: true };
+  const probe = engine === 'claude' ? ['auth', 'status'] : ['login', 'status'];
+  const r = spawnSync(bin, probe, { encoding: 'utf8', timeout: 20000 });
+  if (r.error) return { ok: false, reason: `engine ${engine} is not installed (${r.error.code})` };
+  if (r.status !== 0) return { ok: false, reason: `engine ${engine} is not authenticated (${bin} ${probe.join(' ')} exited ${r.status})` };
+  return { ok: true };
+}
+function ensureEngine(ctx, engine) {
+  if (!ENGINES.includes(engine)) throw new OrgError(`--engine must be one of ${ENGINES.join('|')}`);
+  const u = engineUsable(engine, ctx.policy);
+  if (!u.ok) throw new OrgError(`${u.reason}; choose another engine`);
+}
+
 function shimDir(ctx) {
   const d = join(ctx.home, 'shim');
   mkdirSync(d, { recursive: true });
@@ -533,7 +551,7 @@ async function cmdDelegate(args) {
   checkDepth(base);
   const { dir, state, task, ctx } = loadState(base, args._[0]);
   const engine = args.engine;
-  if (!ENGINES.includes(engine)) throw new OrgError(`--engine must be one of ${ENGINES.join('|')}`);
+  ensureEngine(ctx, engine);
   if (['passed', 'integrated', 'abandoned'].includes(state.phase)) throw new OrgError(`task ${task.id} is ${state.phase}; refusing to run it again`);
   if (state.exec_attempts >= ctx.policy.max_attempts) throw new OrgError(`task ${task.id} reached max_attempts (${ctx.policy.max_attempts}); escalate to a human`);
   if (state.worktree === null && state.verify_attempts > 0) throw new OrgError(`task ${task.id} is being implemented in the orchestrator working tree (verify was run without delegate); register a new task to delegate`);
@@ -634,7 +652,7 @@ async function cmdVerify(args) {
   checkDepth(base);
   const { dir, state, task, ctx } = loadState(base, args._[0]);
   const engine = args.engine;
-  if (!ENGINES.includes(engine)) throw new OrgError(`--engine must be one of ${ENGINES.join('|')}`);
+  ensureEngine(ctx, engine);
   if (['integrated', 'abandoned'].includes(state.phase)) throw new OrgError(`task ${task.id} is ${state.phase}`);
   if (state.verify_attempts >= ctx.policy.max_attempts) throw new OrgError(`task ${task.id} reached max_attempts for verification (${ctx.policy.max_attempts}); escalate to a human`);
   acquire(ctx, dir, task, 'verify');
@@ -780,7 +798,8 @@ function cmdDoctor() {
     const r = spawnSync(bin, ['--version'], { encoding: 'utf8' });
     if (r.status !== 0) { report.engines[e] = { available: false }; continue; }
     const flags = helpHas(bin, ...needed[e]);
-    report.engines[e] = { available: true, version: (r.stdout || '').trim(), missing_flags: Object.keys(flags).filter((f) => !flags[f]) };
+    const u = engineUsable(e, DEFAULT_POLICY);
+    report.engines[e] = { available: true, usable: u.ok, reason: u.reason, version: (r.stdout || '').trim(), missing_flags: Object.keys(flags).filter((f) => !flags[f]) };
   }
   try {
     const ctx = context();

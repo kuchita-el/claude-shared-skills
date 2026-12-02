@@ -20,7 +20,7 @@ setup() {
   export AGENT_ORG_USER_POLICY="$BATS_TEST_TMPDIR/no-user-policy.json"
   export STUB_LOG="$BATS_TEST_TMPDIR/stub.log"
   export AGENT_ORG_WORKTREE_ROOT="$BATS_TEST_TMPDIR/wt"
-  unset AGENT_ORG_DEPTH STUB_WRITE STUB_RESULT STUB_SLEEP STUB_VERDICT STUB_OUTSIDE STUB_EXIT
+  unset AGENT_ORG_DEPTH STUB_NOT_LOGGED_IN OPENAI_API_KEY CODEX_API_KEY STUB_WRITE STUB_RESULT STUB_SLEEP STUB_VERDICT STUB_OUTSIDE STUB_EXIT
   cd "$REPO"
   git init -q
   echo 'base' >src/a.txt
@@ -38,6 +38,7 @@ const fs = require('fs');
 const path = require('path');
 const argv = process.argv.slice(2);
 if (argv[0] === '--version') { console.log('stub 0.0.0'); process.exit(0); }
+if (argv[0] === 'auth' || argv[0] === 'login') { process.exit(process.env.STUB_NOT_LOGGED_IN ? 1 : 0); }
 const isCodex = path.basename(process.argv[1]) === 'codex';
 const prompt = isCodex ? argv[argv.length - 1] : argv[argv.indexOf('-p') + 1];
 if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ bin: path.basename(process.argv[1]), argv: argv.map((a) => (a === prompt ? '<prompt>' : a)), depth: process.env.AGENT_ORG_DEPTH, cwd: process.cwd() }) + '\n');
@@ -383,4 +384,20 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   org delegate t1 --engine claude
   [ "$status" -eq 0 ]
   [ "$(field phase)" = '"gate_passed"' ]
+}
+
+@test "認証の無い実行基盤と、ポリシーで無効にした実行基盤は、起動せず試行にも数えない" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  STUB_NOT_LOGGED_IN=1 org delegate t1 --engine codex
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"not authenticated"* ]]
+  ! grep -q '"bin":"codex"' "$STUB_LOG"
+  commit_policy '{"engines": {"claude": {"enabled": false}}}'
+  task_json t8 '"src/"' ''
+  org register "$BATS_TEST_TMPDIR/t8.json"
+  org verify t8 --engine claude
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"disabled by the policy"* ]]
+  org status t1
+  [[ "$output" == *'"exec_attempts": 0'* ]]
 }
