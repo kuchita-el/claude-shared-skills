@@ -85,7 +85,7 @@ M0 は 1〜3 を `orgctl gate`、M1〜M3 は 1〜4 を `orgctl verify` で通す
 
 ## 6. ベンダー間の相互委任
 
-統括はどちらのホストで動いていても、同じ `orgctl delegate --engine claude|codex` / `orgctl verify --engine claude|codex` を呼ぶ。アダプタの写像は次のとおりである（`orgctl.mjs` の `buildCommand` が正本）。
+統括は、どちらのホストで動いていても同じコマンドを呼ぶ。委任は `orgctl delegate --engine claude|codex`、検証は `orgctl verify --engine claude|codex` である。アダプタの写像は次のとおりである（正本は `orgctl.mjs` の `buildCommand`）。
 
 | | Claude Code | Codex CLI |
 |---|---|---|
@@ -100,12 +100,17 @@ MCP や `codex-plugin-cc` を正式経路にしない理由は、ADR-20261202122
 
 ### 6.1 統括が Codex のとき
 
-Codex の `workspace-write` サンドボックスの中では、`.git` が読み取り専用になり、外部への通信もできない（codex-cli 0.173.0 の `codex sandbox` で実測、2026-12-02）。`orgctl` は worktree の作成・コミット・別プロセスの CLI の起動を行うので、サンドボックスの中では動かない。統括の Codex は、`orgctl` の実行ごとにサンドボックスの外で実行する承認を求める。これは権限の拡大なので、利用者が明示して与える。`orgctl doctor` は `.git` に書けるかを検査する。
+Codex の `workspace-write` サンドボックスの中では、`.git` が読み取り専用になり、外部への通信もできない。codex-cli 0.173.0 の `codex sandbox` で実測した（2026-12-02）。`orgctl` は worktree の作成・コミット・別プロセスの CLI の起動を行う。そのため、サンドボックスの中では動かない。統括の Codex は、`orgctl` の実行ごとにサンドボックスの外で実行する承認を求める。これは権限の拡大なので、利用者が明示して与える。`orgctl doctor` は `.git` に書けるかを検査する。
 
 ## 7. 状態と履歴
 
 - 台帳は、統括の作業ツリーの根の `.agent-org/` に置き、`.git/info/exclude` で追跡から外す。worktree と検証の写しは、作業ツリーの外（`~/.cache/agent-org/<リポジトリの鍵>/`）に置く。作業ツリーを再帰的に走査する道具（テストの実行器など）が写しを拾わないためである。実行者と検証者のサンドボックスは、それぞれの worktree の外へ書けないので、台帳を書き換えられない。
-- 1タスクの台帳は、`task.json`（登録時の写し）、`state.json`（段階・試行回数・固定したポリシー・ハッシュ）、`events.jsonl`（起動・終了・費用・終了コード）、試行ごとのディレクトリ（プロンプト・生の出力・結果・ゲートのログ・判定）である。台帳全体の起動回数と費用は `runs/.totals.json` に計上する。
+- 1タスクの台帳は、次の4つである。
+  - `task.json`: 登録時の写し
+  - `state.json`: 段階・試行回数・固定したポリシー・ハッシュ
+  - `events.jsonl`: 起動・終了・費用・終了コード
+  - 試行ごとのディレクトリ: プロンプト・生の出力・結果・ゲートのログ・判定
+- 台帳全体の起動回数と費用は `runs/.totals.json` に計上する。
 - 実行中のタスクにはロック（PID と起動時刻）を置く。生きていないロックは中断とみなし、`orgctl status` が `interrupted` と表示する。統括は再開時に `orgctl status` を読み、中断したタスクを同じ ID でやり直す。エンジンのセッションは再開せず、worktree のコミット済みの状態から新しい試行として走る。
 - `orgctl` の git の呼び出しは、`core.hooksPath` と `core.fsmonitor` を無効にして行う。`.git` に仕込まれたコードを、`orgctl` が実行しないためである。
 
@@ -117,7 +122,7 @@ Codex の `workspace-write` サンドボックスの中では、`.git` が読み
 
 ## 9. ポリシー
 
-ポリシーは人間が書く。`orgctl` は、既定値の上に、統括の作業ツリーの HEAD のコミットにある `agent-org.policy.json` と、利用者のホーム配下の `~/.config/agent-org/policy.json` を重ねる。作業ツリーで書き換えただけの内容は効かない。登録したタスクには、登録時のポリシーが固定される。項目と既定値は README が正本である。
+ポリシーは人間が書く。`orgctl` は、既定値の上に2つを重ねる。統括の作業ツリーの HEAD のコミットにある `agent-org.policy.json` と、利用者のホーム配下の `~/.config/agent-org/policy.json` である。作業ツリーで書き換えただけの内容は効かない。登録したタスクには、登録時のポリシーが固定される。項目と既定値は README が正本である。
 
 人間の判断基準は、ポリシーの `decision_criteria` に書く。統括・実行者・検証者のプロンプトに渡る。リポジトリの指示ファイル（`AGENTS.md`・`CLAUDE.md`）は、各ホストが統括と実行者へ読み込ませる。
 
@@ -144,7 +149,9 @@ Codex の `workspace-write` サンドボックスの中では、`.git` が読み
 | 統括の中断 | ロックの PID と起動時刻から中断を検知し、再開した統括がやり直す |
 | `.git` に仕込まれたコード | `orgctl` の git の呼び出しで hook と fsmonitor を無効にする |
 | CLI の引数の変更 | アダプタに閉じる。`orgctl doctor` が必要なフラグの有無を検査する |
-| 組織化の費用が利益を上回る | 既定を M0/M1 にする。評価で適用範囲を確かめる |
+| 統括が `orgctl` を経ずに完了を報告する | スキルの完了条件と報告の形で、`orgctl` の合格の無い `passed` を禁じる。統括は LLM なので決定論では強制できず、報告の根拠の欄で人間が見分ける |
+| 依存するサブタスクを先行の統合前に登録する | 登録時の HEAD が基点なので、ゲートで落ちる。スキルで、依存するタスクを統合の後に登録させる |
+| 組織化の費用が利益を上回る | 既定を M0/M1 にする。評価では、小さなタスクで品質の上積みが無く、費用が増えた（`evaluation.md` §5） |
 
 ## 13. 将来の拡張
 

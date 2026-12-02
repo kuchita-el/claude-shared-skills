@@ -30,4 +30,4 @@
 - orgctl status の totals（起動回数、費用 USD、価格の分からない実行の秒数）
 ```
 
-`passed` と書けるのは、全ての受入基準が `orgctl` の `verify`（M1〜M3）か `gate`（M0）で合格し、`human_approval_required` が空か承認済みのときだけである。
+`passed` と書ける条件は2つある。全ての受入基準が `orgctl` の `verify`（M1〜M3）か `gate`（M0）で合格したこと。`human_approval_required` が空か承認済みであること。

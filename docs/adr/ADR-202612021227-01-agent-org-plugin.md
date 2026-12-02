@@ -25,9 +25,9 @@ superseded-by:
 
 - 受入基準の明確化から委任・検証・報告までの一続きの手順は `dev-workflow` にしか無い。`dev-workflow` は退役が決まっており（ADR-202609110017-01 決定1）、GitHub の Issue・PR と Superpowers に強く結合している
 - ベンダーをまたぐ委任の実装は、配布物に1件も無い
-- 生成→独立検証→修正（上限2回）のループの雛形は `writing` の write-doc が持つ。サブエージェントの `model` / `effort` の規約、ホスト間の適合の宣言（cross-host-compatibility）、配布境界、マニフェストと可搬性の検査器は、新しいプラグインにそのまま掛かる
+- 生成→独立検証→修正（上限2回）のループの雛形は `writing` の write-doc が持つ。新しいプラグインには、次がそのまま掛かる。サブエージェントの `model` / `effort` の規約、ホスト間の適合の宣言（cross-host-compatibility）、配布境界、マニフェストと可搬性の検査器
 - Codex 0.173 は `codex mcp-server` を持たない（0.155 以降で削除）。`codex exec` の承認方針は never に固定され、`--output-schema`・`-s`・`-m`・`-c model_reasoning_effort` を持つ。Codex はプラグインからサブエージェント定義を配れない
-- Claude Code の `claude -p` は `--json-schema`・`--max-budget-usd`・`--effort`・`--permission-mode`・`--allowedTools` / `--disallowedTools` を持つ。Agent Teams はヘッドレス実行では使えない
+- `claude -p` は、出力の形（`--json-schema`）・費用の上限（`--max-budget-usd`）・推論の強さ（`--effort`）を指定できる。権限は `--permission-mode` と道具の許可・禁止の一覧で指定する。Agent Teams はヘッドレス実行では使えない
 - PAL MCP の clink・codex-as-mcp など CLI を包む OSS は在るが、既定の権限が緩い（サンドボックスの迂回を既定にする）か、一方向に限られる
 
 ### ギャップ分析
@@ -47,7 +47,7 @@ superseded-by:
 
 ### 既存資産を維持することによる制約
 
-- 配布物はプラグインの形を取る。理想設計はプロジェクトの根に `AGENTS.md`・`.agents/skills`・フックの設定を置く形だったが、本リポジトリは配布プラグインのライブラリであり、利用者のプロジェクトへファイルを撒かない。ポリシーは任意のファイル1つに縮める
+- 配布物はプラグインの形を取る。理想設計は、プロジェクトの根に `AGENTS.md`・`.agents/skills`・フックの設定を置く形だった。本リポジトリは配布プラグインのライブラリであり、利用者のプロジェクトへファイルを撒かない。ポリシーは任意のファイル1つに縮める
 - ホストのフックによる多層防御を初期に持たない。隔離は、`orgctl` が実行者・検証者の起動ごとに注入するサンドボックスで行う（独立レビューの指摘を受けて、当初の「フックを外し CLI の権限指定だけに頼る」案から改めた）
 - ポリシーは任意のファイル1つと、利用者のホーム配下のファイルに縮める。理想設計の `AGENTS.md` に当たる判断基準は、ポリシーの `decision_criteria` に置く
 - 実装言語は Node（依存なし）とする。両 CLI は npm で配られ、`shared-memory` の検査器が前例である
@@ -75,7 +75,7 @@ superseded-by:
 
 ## Decision
 
-1. **独立プラグイン `agent-org` を起こす。** 構成は、統括の手順のスキル `orchestrate`、組織を組まずに単発で委任・検証するスキル `delegate`、決定論的ディスパッチャ `scripts/orgctl.mjs`、タスク仕様・結果・判定の JSON Schema である。設計の正本は `docs/development/agent-org/design.md` とする
+1. **独立プラグイン `agent-org` を起こす。** 構成は、2つのスキルと、決定論的ディスパッチャ `scripts/orgctl.mjs` と、タスク仕様・結果・判定の JSON Schema である。スキルは、統括の手順の `orchestrate` と、組織を組まずに単発で委任・検証する `delegate` である。設計の正本は `docs/development/agent-org/design.md` とする
 2. **委任は CLI のプロセス起動に統一する。** 同じベンダーの中も、ベンダーをまたぐ委任も、`orgctl delegate --engine claude|codex` で行う。ホストのサブエージェント機構には依存しない
 3. **決定論で処理できる部分は `orgctl` が強制する。** 深さ・重複・並列数・試行回数・時間・予算・変更範囲・客観ゲート・合否の集約・人間承認の要るパスの統合拒否・実行者と検証者のサンドボックスである
 4. **既定は単一エージェントとし、運用モード M0〜M3 を規模とリスクで選ぶ。** 組織化の適用範囲は、評価（`docs/development/agent-org/evaluation.md`）の実測で確かめる
@@ -96,6 +96,8 @@ superseded-by:
 - 統括が Codex のとき、`orgctl` をサンドボックスの外で実行する承認が要る。利用者が明示して与える
 - 統括自身の push・リリースは `orgctl` の外にあり、スキルの規則と統括のホストの権限確認に依る
 - ホストのフックによる多層防御は無い
+- 小さなタスクでは、組織化は品質を上げず費用を増やした（評価の結果は `docs/development/agent-org/evaluation.md` が持つ）。既定を M0 に寄せる判断は維持する。組織化が品質を上げる範囲は、まだ示せていない
+- Codex のモデルを実行者・検証者・統括にした実動は、まだ確かめていない
 - `dev-workflow` の退役で失われる独立検証の受け皿の一つになりうる。ただし本 ADR は `dev-workflow` の保護対象の指し先を変えない
 
 ## 関連ADR

@@ -25,9 +25,9 @@ allowed-tools:
 
 ## 手順
 
-1. 依頼から、タスク仕様（JSON）を書く。項目と受入基準の書き方は、`${CLAUDE_PLUGIN_ROOT}/references/task-spec.md` に従う（`id`・`goal`・`acceptance`・`allowed_paths`・`checks` が必須）。
+1. 依頼から、タスク仕様（JSON）を書く。項目と受入基準の書き方は、`${CLAUDE_PLUGIN_ROOT}/references/task-spec.md` に従う。必須の項目は `id`・`goal`・`acceptance`・`allowed_paths`・`checks` である。
 2. `orgctl register <task.json>` で登録する。
 3. 依頼に応じて1つを実行する。
-   - **作業の委任**: `orgctl delegate <id> --engine claude|codex [--model M] [--effort E]`。`gate_passed` なら、続けて `orgctl verify <id> --engine <別のエンジン>` で検証し、合格したら `orgctl integrate <id>` で取り込む。
+   - **作業の委任**: `orgctl delegate <id> --engine claude|codex [--model M] [--effort E]`。`gate_passed` なら、続けて `orgctl verify <id> --engine <別のエンジン>` で検証する。合格したら `orgctl integrate <id>` で取り込む。
    - **既存の変更の検証**: 作業ツリーの変更（未コミットを含む）を、`orgctl verify <id> --engine claude|codex` で検証する。変更を始める前に登録していなければ、出力の `registered_with_changes` が true になる。その旨を結果に書く。
 4. `orgctl` の出力の `phase`・`pass`・`reasons`・`issues` をそのまま根拠にして、結果を返す。不合格の所見を直すかは、依頼者に任せる（依頼が修正まで含むときだけ直す）。

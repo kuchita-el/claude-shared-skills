@@ -14,7 +14,7 @@
 - 迷ったら低いモードから始める。
 - 次のときは1段上げる: ゲートが2回続けて落ちた、変更範囲の外に触れる必要が出た、受入基準の解釈に自信が無い。
 - 上げる向きは、いつでもよい。下げる向き（M3 から M2 など）には、理由を報告に書く。
-- `require_human` のパスに触れる変更は、モードに関わらず人間の承認が要る。`orgctl integrate` が拒む。委任しない変更（M0 / M1）でも、`orgctl gate` / `verify` の `human_approval_required` が空でなければ、承認を得るまで報告の状態を `blocked` にする。
+- `require_human` のパスに触れる変更は、モードに関わらず人間の承認が要る。`orgctl integrate` が拒む。委任しない変更（M0 / M1）でも、`orgctl gate` / `verify` の `human_approval_required` を見る。空でなければ、承認を得るまで報告の状態を `blocked` にする。
 
 ## エンジンの組み合わせ
 
