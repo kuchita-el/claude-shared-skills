@@ -40,5 +40,7 @@
     "codexLevel": "adapted",
     "fixtures": ["dev-workflow-release"],
     "residualRisk": "CodexのapprovalとsandboxはClaudeの登録agent権限と完全同値ではない"
-  }
+  },
+  {"feature": "agent-org dispatch, gates and verdict aggregation", "claudeLevel": "portable", "codexLevel": "adapted", "adapter": "Codexを統括にするときは、orgctlをサンドボックスの外で実行する承認を求める。workspace-writeの中では.gitが読み取り専用で、外部への通信もできない。", "fixtures": ["agent-org-dispatch"]},
+  {"feature": "agent-org per-launch budget cap", "claudeLevel": "portable", "codexLevel": "degraded", "fixtures": ["agent-org-dispatch"], "residualRisk": "codex execには実行単位の費用上限が無く、orgctlは時間の上限と台帳全体の起動回数でだけ打ち切る。Codexの費用は台帳に計上されない。"}
 ]
