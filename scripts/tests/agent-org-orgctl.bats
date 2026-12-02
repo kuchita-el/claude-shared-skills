@@ -26,7 +26,10 @@ setup() {
   echo 'base' >src/a.txt
   echo 'doc' >docs/readme.md
   git add -A
-  git -c user.name=t -c user.email=t@t commit -q -m init
+  # 統合のコミットは統括のリポジトリの名義で作る。CI のランナーには全体の名義が無い
+  git config user.name t
+  git config user.email t@t
+  git commit -q -m init
   task_json t1 '"src/"' '"test -f src/new.txt"'
 }
 
@@ -288,6 +291,33 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   [[ "$output" == *"human approval required"* ]]
   org integrate t5 --human-approved
   [ "$status" -eq 0 ]
+}
+
+@test "git の名義が無ければ、統合を競合と取り違えずに名義の設定を求める" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  org delegate t1 --engine claude
+  org verify t1 --engine claude
+  git config --unset user.name
+  git config --unset user.email
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 run node "$SUT" integrate t1
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"identity is not configured"* ]]
+  [[ "$output" != *"conflict"* ]]
+  org status
+  [[ "$output" == *'"phase": "passed"'* || "$output" == *'"phase":"passed"'* ]]
+}
+
+@test "統合で競合したら、競合したファイルを示して終了コード 3 で止まる" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  org delegate t1 --engine claude
+  org verify t1 --engine claude
+  echo 'by orchestrator' >src/new.txt
+  git add src/new.txt
+  git commit -q -m clash
+  org integrate t1
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"merge conflict"*"src/new.txt"* ]]
+  [ -z "$(git status --porcelain --untracked-files=no)" ]
 }
 
 @test "検証の後に動いたブランチは統合しない" {

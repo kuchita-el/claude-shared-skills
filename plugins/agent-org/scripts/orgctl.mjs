@@ -722,11 +722,15 @@ function cmdIntegrate(args) {
   if (needHuman.length && !args['human-approved']) throw new OrgError(`human approval required for: ${needHuman.join(', ')} (re-run with --human-approved only after a human approves)`, 4);
   const dirty = git(['status', '--porcelain', '--untracked-files=no'], ctx.root).out;
   if (dirty) throw new OrgError('orchestrator working tree has uncommitted changes; commit or stash them before integrating');
+  // 統合のコミットは利用者の名義で作る。名義が無いと merge が失敗し、競合と取り違えるので先に確かめる
+  if (!git(['var', 'GIT_COMMITTER_IDENT'], ctx.root, { allowFail: true }).ok) throw new OrgError('git committer identity is not configured in the orchestrator repository; set user.name and user.email, then integrate again');
   const m = git(['merge', '--no-ff', '--no-edit', '-m', `agent-org: integrate ${task.id}`, state.branch], ctx.root, { allowFail: true });
   if (!m.ok) {
+    const conflicted = lines(git(['diff', '--name-only', '--diff-filter=U'], ctx.root, { allowFail: true }).out);
     git(['merge', '--abort'], ctx.root, { allowFail: true });
-    event(dir, { type: 'integrate-conflict' });
-    throw new OrgError(`merge conflict while integrating ${task.id}; resolve by a follow-up task: ${m.err || m.out}`, 3);
+    if (!conflicted.length) throw new OrgError(`merge failed while integrating ${task.id}: ${m.err || m.out}`);
+    event(dir, { type: 'integrate-conflict', files: conflicted });
+    throw new OrgError(`merge conflict while integrating ${task.id} (${conflicted.join(', ')}); resolve by a follow-up task`, 3);
   }
   git(['worktree', 'remove', '--force', state.worktree], ctx.root, { allowFail: true });
   state.phase = 'integrated';
