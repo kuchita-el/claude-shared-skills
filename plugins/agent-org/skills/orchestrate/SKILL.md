@@ -28,7 +28,7 @@ allowed-tools:
 決定論で処理できること（隔離・起動・台帳・ゲート・合否の集約・深さ・重複・試行回数・予算・人間承認の要るパス）は `orgctl` が強制する。合否を自分の判断で決めない。
 
 - Claude Code: `node "${CLAUDE_PLUGIN_ROOT}/scripts/orgctl.mjs" <command>`
-- Codex: ホストが解決したプラグインの根（環境変数名を仮定しない絶対パス）の `scripts/orgctl.mjs` を、同じ引数で実行する。Codex のサンドボックスの中では `.git` が読み取り専用で、外部への通信もできない。`orgctl` は、サンドボックスの外で実行する承認を求めて実行する。
+- Codex: ホストが解決したプラグインの根（環境変数名を仮定しない絶対パス。Codex はスキルの一覧に skill roots の表を示し、このプラグインの `skills` ディレクトリの絶対パスが載る。その親がプラグインの根である）の `scripts/orgctl.mjs` を、同じ引数で実行する。Codex のサンドボックスの中では `.git` が読み取り専用で、外部への通信もできない。`orgctl` は、サンドボックスの外で実行する承認を求めて実行する。
 
 使うコマンドは `register`・`gate`・`delegate`・`verify`・`integrate`・`status`・`abandon` である。引数は `orgctl` を引数なしで実行すると表示される。出力は JSON で、`phase`・`pass`・`reasons` を判断の入力にする。
 

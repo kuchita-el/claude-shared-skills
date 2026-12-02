@@ -21,7 +21,7 @@ allowed-tools:
 ## orgctl
 
 - Claude Code: `node "${CLAUDE_PLUGIN_ROOT}/scripts/orgctl.mjs" <command>`
-- Codex: ホストが解決したプラグインの根（環境変数名を仮定しない絶対パス）の `scripts/orgctl.mjs` を、同じ引数で、サンドボックスの外で実行する承認を求めて実行する。
+- Codex: ホストが解決したプラグインの根（環境変数名を仮定しない絶対パス。Codex はスキルの一覧に skill roots の表を示し、このプラグインの `skills` ディレクトリの絶対パスが載る。その親がプラグインの根である）の `scripts/orgctl.mjs` を、同じ引数で、サンドボックスの外で実行する承認を求めて実行する。
 
 ## 手順
 
