@@ -3,7 +3,7 @@
 // LLM の判断に任せない部分（隔離・起動・台帳・ゲート・合否の集約・深さ・重複・試行回数・時間・予算・人間承認）を強制する。
 // Node の標準ライブラリだけで動く。統括のホスト（Claude Code / Codex）に依存しない。
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, rmSync, cpSync, chmodSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, readdirSync, rmSync, cpSync, chmodSync, renameSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { homedir, platform } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -26,6 +26,7 @@ export const DEFAULT_POLICY = {
   decision_criteria: [],
   network_allow: [],
   allow_unsandboxed_claude: false,
+  allow_unsandboxed_checks: false,
   protected_paths: [POLICY_FILE],
   require_human: ['.github/', POLICY_FILE],
 };
@@ -50,6 +51,9 @@ const writeJson = (p, v) => writeFileSync(p, JSON.stringify(v, null, 2) + '\n');
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const now = () => new Date().toISOString();
 const lines = (s) => s.split('\n').filter(Boolean);
+// orgctl 自身が使うパス（台帳と検証者への入力）。名前の前方一致でなく、先頭の要素で判定する。
+const INTERNAL_DIRS = ['.agent-org', '.agent-org-input'];
+const isInternal = (f) => INTERNAL_DIRS.includes(f.split('/')[0]);
 function pidStart(pid) {
   try { return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]; } catch { return null; }
 }
@@ -187,15 +191,33 @@ function withAdmission(ctx, fn) {
   for (;;) {
     try { mkdirSync(lockDir); break; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      let holder = null;
-      try { holder = readJson(join(lockDir, 'owner.json')); } catch { /* 書きかけ */ }
-      if (holder && !pidAlive(holder.pid, holder.start)) { rmSync(lockDir, { recursive: true, force: true }); continue; }
+      if (removeStaleLock(lockDir)) continue;
       if (Date.now() > deadline) throw new OrgError('could not acquire the admission lock');
       spawnSync('sleep', ['0.1']);
     }
   }
   try { writeJson(join(lockDir, 'owner.json'), { pid: process.pid, start: pidStart(process.pid) }); return fn(); }
   finally { rmSync(lockDir, { recursive: true, force: true }); }
+}
+
+// 古い受付の排他を外す。持ち主が死んでいるか、持ち主の記録が無いまま古くなった排他だけを外す。
+// 外すときは別名へ移してから持ち主を照合し直す。照合の間に他のプロセスが取り直した排他を消さないためである。
+function lockOwner(dir) { try { return readJson(join(dir, 'owner.json')); } catch { return null; } }
+function removeStaleLock(lockDir) {
+  const seen = lockOwner(lockDir);
+  let stale;
+  if (seen) stale = !pidAlive(seen.pid, seen.start);
+  else { try { stale = Date.now() - statSync(lockDir).mtimeMs > 30000; } catch { return true; } }
+  if (!stale) return false;
+  const tomb = `${lockDir}.stale-${process.pid}-${Date.now()}`;
+  try { renameSync(lockDir, tomb); } catch { return true; }
+  const moved = lockOwner(tomb);
+  if (JSON.stringify(moved) !== JSON.stringify(seen)) {
+    // 照合の間に取り直された排他だった。元へ戻す（戻せなければ、その持ち主は排他を失ったまま終わるが、二重には持たない）。
+    try { renameSync(tomb, lockDir); return false; } catch { /* 既に別のプロセスが取った */ }
+  }
+  rmSync(tomb, { recursive: true, force: true });
+  return true;
 }
 
 // 実行中の印。PID（と起動時刻）が生きていなければ中断とみなす。
@@ -295,6 +317,15 @@ function ensureEngine(ctx, engine) {
   if (!ENGINES.includes(engine)) throw new OrgError(`--engine must be one of ${ENGINES.join('|')}`);
   const u = engineUsable(engine, ctx.policy);
   if (!u.ok) throw new OrgError(`${u.reason}; choose another engine`);
+  // 起動を拒む条件は、試行を数える前に確かめる（起動しないまま試行を使い切らない）。
+  if (engine === 'claude' && !claudeSandboxAvailable() && !ctx.policy.allow_unsandboxed_claude) {
+    throw new OrgError('Claude Code sandbox is unavailable here (Linux needs bubblewrap and socat). Install them, use --engine codex, or let a human set "allow_unsandboxed_claude": true in the policy');
+  }
+}
+// 実行者の書いたコードを確認（テスト）で走らせるには、確認のサンドボックスが要る。
+function ensureCheckSandbox(ctx, task) {
+  if (!allChecks(task, ctx.policy).length || checkSandboxAvailable() || ctx.policy.allow_unsandboxed_checks) return;
+  throw new OrgError('cannot run checks on executor-written code without a sandbox (Linux needs bubblewrap). Install it, or let a human set "allow_unsandboxed_checks": true in the policy');
 }
 
 function shimDir(ctx) {
@@ -326,8 +357,10 @@ export function claudeSettings(policy) {
 export function buildCommand(engine, { prompt, cwd, schemaName, outFile, model, effort, policy, sandboxed = true }) {
   if (engine === 'claude') {
     const args = ['-p', prompt, '--output-format', 'json', '--json-schema', JSON.stringify(schema(schemaName)),
-      '--permission-mode', 'acceptEdits',
-      '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash',
+      // Edit と Write はサンドボックス（Bash だけに効く）の外で動くので、権限の規則で作業ディレクトリに絞る。
+      // 範囲の無い名前で許すと、作業ディレクトリの外へも書ける（実測 2026-12-03）。
+      '--permission-mode', 'default',
+      '--allowedTools', 'Read', 'Glob', 'Grep', 'Bash', 'Edit(./**)', 'Write(./**)',
       '--disallowedTools', ...FORBIDDEN_COMMANDS.map((c) => `Bash(${c}:*)`), 'Bash(git push:*)', 'Bash(git commit:*)', 'Agent', 'Task',
       '--max-budget-usd', String(policy.budget_usd)];
     if (sandboxed) args.push('--settings', JSON.stringify(claudeSettings(policy)));
@@ -479,9 +512,10 @@ export function verifyPrompt(task, policy, gateResult) {
 
 // ---------- ゲート ----------
 function changedFiles(cwd, base) {
-  const tracked = lines(git(['diff', '--name-only', base], cwd).out);
+  // --no-renames: 移動元のパスも変更として数える（移動で保護パスを消すのを見逃さない）。
+  const tracked = lines(git(['diff', '--name-only', '--no-renames', base], cwd).out);
   const untracked = lines(git(['ls-files', '--others', '--exclude-standard'], cwd).out);
-  return [...new Set([...tracked, ...untracked])].filter((f) => !f.startsWith('.agent-org'));
+  return [...new Set([...tracked, ...untracked])].filter((f) => !isInternal(f));
 }
 export function scopeViolations(task, policy, files) {
   const v = [];
@@ -491,25 +525,48 @@ export function scopeViolations(task, policy, files) {
   }
   return v;
 }
-function runChecks(checks, cwd, timeoutSec) {
-  return checks.map((c) => {
-    const r = spawnSync('sh', ['-c', c], { cwd, encoding: 'utf8', timeout: timeoutSec * 1000, env: { ...process.env, AGENT_ORG_DEPTH: '99' }, maxBuffer: 64 * 1024 * 1024 });
-    const tail = ((r.stdout || '') + (r.stderr || '')).split('\n').slice(-40).join('\n');
-    return { command: c, exit: r.status, ok: r.status === 0, tail };
-  });
+// 確認のサンドボックス。Linux の bubblewrap で、ファイルシステムを読み取り専用にし、書き込みを対象のディレクトリと
+// 一時領域だけに、ネットワークを遮断する。macOS などでは無い（ポリシーで許したときだけ、サンドボックス無しで走らせる）。
+export function checkSandboxAvailable() {
+  return platform() === 'linux' && spawnSync('sh', ['-c', 'command -v bwrap']).status === 0;
+}
+export function checkCommand(c, cwd, tmp) {
+  return { bin: 'bwrap', args: ['--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--bind', cwd, cwd, '--bind', tmp, tmp,
+    '--unshare-net', '--unshare-pid', '--die-with-parent', '--new-session', '--chdir', cwd, '--', 'sh', '-c', c] };
+}
+function runChecks(ctx, checks, cwd) {
+  if (!checks.length) return [];
+  const sandboxed = checkSandboxAvailable();
+  mkdirSync(ctx.work, { recursive: true });
+  const tmp = mkdtempSync(join(ctx.work, 'check-tmp-'));
+  const env = { ...process.env, AGENT_ORG_DEPTH: '99', TMPDIR: tmp, PATH: `${shimDir(ctx)}:${process.env.PATH}` };
+  try {
+    return checks.map((c) => {
+      const cmd = sandboxed ? checkCommand(c, cwd, tmp) : { bin: 'sh', args: ['-c', c] };
+      const r = spawnSync(resolveBin(cmd.bin), cmd.args, { cwd, encoding: 'utf8', timeout: ctx.policy.timeout_sec * 1000, env, maxBuffer: 64 * 1024 * 1024 });
+      const tail = ((r.stdout || '') + (r.stderr || '')).split('\n').slice(-40).join('\n');
+      return { command: c, exit: r.status, ok: r.status === 0, sandboxed, tail };
+    });
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 function mainSnapshot(ctx) {
-  const st = lines(git(['status', '--porcelain', '--untracked-files=all'], ctx.root).out).filter((l) => !l.slice(3).startsWith('.agent-org/'));
+  const st = lines(git(['status', '--porcelain', '--no-renames', '--untracked-files=all'], ctx.root).out).filter((l) => !isInternal(l.slice(3)));
   const head = git(['rev-parse', 'HEAD'], ctx.root).out;
   // 変更中のファイルの中身も含める（同じファイルへの追記を見逃さない）。
   const content = st.map((l) => { const f = join(ctx.root, l.slice(3)); return existsSync(f) && !l.startsWith(' D') ? sha256(readFileSync(f)) : '-'; });
-  return sha256(head + '\n' + st.join('\n') + '\n' + content.join('\n'));
+  // git status に現れない .git の中（hook と設定）も比べる。次の利用者のコミットで走るコードを仕込ませない。
+  const gitDir = resolve(ctx.root, git(['rev-parse', '--git-common-dir'], ctx.root).out);
+  const hooksDir = join(gitDir, 'hooks');
+  const hooks = existsSync(hooksDir) ? readdirSync(hooksDir).sort().map((h) => `${h}:${sha256(readFileSync(join(hooksDir, h)))}`) : [];
+  const config = existsSync(join(gitDir, 'config')) ? sha256(readFileSync(join(gitDir, 'config'))) : '-';
+  return sha256([head, ...st, ...content, ...hooks, config].join('\n'));
 }
 function runGate(ctx, task, cwd, base, mainBefore) {
   const files = changedFiles(cwd, base);
   const scope = scopeViolations(task, ctx.policy, files);
-  if (mainBefore !== undefined && mainSnapshot(ctx) !== mainBefore) scope.push('the orchestrator working tree changed while the executor ran (write outside the worktree)');
-  const checks = runChecks(allChecks(task, ctx.policy), cwd, ctx.policy.timeout_sec);
+  const checks = runChecks(ctx, allChecks(task, ctx.policy), cwd);
+  // 比較は確認の後に取る。確認（実行者の書いたテスト）による書き込みも検知する。
+  if (mainBefore !== undefined && mainSnapshot(ctx) !== mainBefore) scope.push('the orchestrator working tree or its .git changed while the executor or the checks ran (write outside the worktree)');
   const humanApproval = files.filter((f) => ctx.policy.require_human.some((p) => pathMatches(p, f)));
   return { ok: scope.length === 0 && checks.every((c) => c.ok), files, scope, checks, human_approval_required: humanApproval };
 }
@@ -518,6 +575,8 @@ const gateSummary = (g) => ({ ok: g.ok, scope: g.scope, failed_checks: g.checks.
 // 検証者の判定を、決定論で集約する。
 export function aggregateVerdict(task, verdict) {
   const reasons = [];
+  const seen = new Set();
+  for (const c of verdict.criteria) { if (seen.has(c.id)) reasons.push(`${c.id}: judged more than once`); seen.add(c.id); }
   const byId = new Map(verdict.criteria.map((c) => [c.id, c]));
   for (const a of task.acceptance) {
     const c = byId.get(a.id);
@@ -555,12 +614,15 @@ async function cmdDelegate(args) {
   if (['passed', 'integrated', 'abandoned'].includes(state.phase)) throw new OrgError(`task ${task.id} is ${state.phase}; refusing to run it again`);
   if (state.exec_attempts >= ctx.policy.max_attempts) throw new OrgError(`task ${task.id} reached max_attempts (${ctx.policy.max_attempts}); escalate to a human`);
   if (state.worktree === null && state.verify_attempts > 0) throw new OrgError(`task ${task.id} is being implemented in the orchestrator working tree (verify was run without delegate); register a new task to delegate`);
+  ensureCheckSandbox(ctx, task);
   acquire(ctx, dir, task, 'exec');
   try {
     if (!state.worktree || !existsSync(state.worktree)) {
       state.branch = `agent-org/${task.id}`;
       state.worktree = join(ctx.work, 'worktrees', task.id);
       mkdirSync(dirname(state.worktree), { recursive: true });
+      // 外から消された worktree の登録を片付ける。残っていると、同じ場所とブランチで作り直せない。
+      git(['worktree', 'prune'], ctx.root);
       const hasBranch = git(['rev-parse', '--verify', '--quiet', `refs/heads/${state.branch}`], ctx.root, { allowFail: true }).ok;
       git(hasBranch ? ['worktree', 'add', state.worktree, state.branch] : ['worktree', 'add', '-b', state.branch, state.worktree, state.base], ctx.root);
     }
@@ -581,7 +643,7 @@ async function cmdDelegate(args) {
       throw e;
     }
     // 実行者の変更を、結果に関わらずコミットして残す（次の試行と検証の起点にする）。
-    git(['add', '-A', '--', '.', ':!.agent-org-input'], state.worktree);
+    git(['add', '-A', '--', '.', ':!.agent-org-input', ':!.agent-org'], state.worktree);
     const dirty = !git(['diff', '--cached', '--quiet'], state.worktree, { allowFail: true }).ok;
     if (dirty) git(['-c', 'user.name=agent-org', '-c', 'user.email=agent-org@localhost', 'commit', '-q', '--no-verify', '-m', `agent-org: ${task.id} exec attempt ${n} (${engine})`], state.worktree);
     let summary;
@@ -606,10 +668,12 @@ async function cmdDelegate(args) {
 // ---------- 使い捨ての worktree（検証とゲートの対象） ----------
 function prepareScratch(ctx, state, scratch, attemptDir) {
   rmSync(scratch, { recursive: true, force: true });
-  if (state.worktree && existsSync(state.worktree)) {
-    const target = git(['rev-parse', 'HEAD'], state.worktree).out;
-    git(['worktree', 'add', '--detach', scratch, target], ctx.root);
-    return target;
+  if (state.branch) {
+    // 委任したタスクは、委任先のブランチ（実行のたびにコミットしたもの）を検証する。worktree の有無に依らない。
+    const ref = git(['rev-parse', '--verify', '--quiet', `refs/heads/${state.branch}`], ctx.root, { allowFail: true });
+    if (!ref.ok) throw new OrgError(`branch ${state.branch} of the delegated task is missing; abandon the task and register it again`);
+    git(['worktree', 'add', '--detach', scratch, ref.out], ctx.root);
+    return ref.out;
   }
   // 委任していないタスク（M0/M1）: 統括の作業ツリーの現状（未追跡を含む）を写す。
   git(['worktree', 'add', '--detach', scratch, state.base], ctx.root);
@@ -618,7 +682,7 @@ function prepareScratch(ctx, state, scratch, attemptDir) {
     writeFileSync(join(attemptDir, 'main.patch'), patch + '\n');
     git(['apply', '--whitespace=nowarn', join(attemptDir, 'main.patch')], scratch);
   }
-  for (const f of lines(git(['ls-files', '--others', '--exclude-standard'], ctx.root).out).filter((x) => !x.startsWith('.agent-org'))) {
+  for (const f of lines(git(['ls-files', '--others', '--exclude-standard'], ctx.root).out).filter((x) => !isInternal(x))) {
     mkdirSync(dirname(join(scratch, f)), { recursive: true });
     cpSync(join(ctx.root, f), join(scratch, f));
   }
@@ -655,6 +719,7 @@ async function cmdVerify(args) {
   ensureEngine(ctx, engine);
   if (['integrated', 'abandoned'].includes(state.phase)) throw new OrgError(`task ${task.id} is ${state.phase}`);
   if (state.verify_attempts >= ctx.policy.max_attempts) throw new OrgError(`task ${task.id} reached max_attempts for verification (${ctx.policy.max_attempts}); escalate to a human`);
+  if (state.branch) ensureCheckSandbox(ctx, task);
   acquire(ctx, dir, task, 'verify');
   const n = ++state.verify_attempts;
   const attemptDir = join(dir, `verify-${n}`);
@@ -679,11 +744,13 @@ async function cmdVerify(args) {
       writeFileSync(join(input, 'diff.patch'), git(['diff', '--cached', state.base, '--', '.', ':!.agent-org-input'], scratch).out + '\n');
       git(['reset', '-q'], scratch);
       writeJson(join(input, 'gate.json'), g);
+      const before = mainSnapshot(ctx);
       r = await invoke(ctx, { engine, profile: 'verify', prompt: verifyPrompt(task, ctx.policy, g), cwd: scratch, schemaName: 'verdict', attemptDir, model: args.model, effort: args.effort });
       if (r.failure) {
         writeFileSync(join(attemptDir, 'failure.txt'), r.failure);
         agg = { pass: false, reasons: [`verifier failed: ${r.failure}`] };
       } else agg = aggregateVerdict(task, r.value);
+      if (mainSnapshot(ctx) !== before) agg = { pass: false, reasons: ['the orchestrator working tree or its .git changed while the verifier ran (write outside the scratch copy)', ...agg.reasons] };
       if (!g.ok) agg = { pass: false, reasons: ['objective gate failed', ...agg.reasons] };
     }
     agg.human_approval_required = g.human_approval_required;
@@ -717,11 +784,26 @@ function cmdIntegrate(args) {
   if (!state.branch) throw new OrgError(`task ${task.id} was not delegated (nothing to merge); commit the working tree yourself`);
   const head = git(['rev-parse', state.branch], ctx.root).out;
   if (state.verified_target !== head) throw new OrgError(`branch ${state.branch} moved after verification; verify again`);
-  const files = lines(git(['diff', '--name-only', state.base, head], ctx.root).out);
+  const files = lines(git(['diff', '--name-only', '--no-renames', state.base, head], ctx.root).out);
   const needHuman = files.filter((f) => ctx.policy.require_human.some((p) => pathMatches(p, f)));
   if (needHuman.length && !args['human-approved']) throw new OrgError(`human approval required for: ${needHuman.join(', ')} (re-run with --human-approved only after a human approves)`, 4);
   const dirty = git(['status', '--porcelain', '--untracked-files=no'], ctx.root).out;
   if (dirty) throw new OrgError('orchestrator working tree has uncommitted changes; commit or stash them before integrating');
+  // 統合は HEAD を動かすので、他のタスクの実行・検証の最中には行わない（その前後比較を壊す）。受付の排他の内側で行う。
+  withAdmission(ctx, () => {
+    for (const d of readdirSync(ctx.runs).filter((x) => !x.startsWith('.') && join(ctx.runs, x) !== dir)) {
+      const lk = liveLock(join(ctx.runs, d));
+      if (lk) throw new OrgError(`task ${d} is running (${lk.kind}); integrate after it finishes`);
+    }
+    mergeTask(ctx, dir, state, task);
+  });
+  git(['worktree', 'remove', '--force', state.worktree], ctx.root, { allowFail: true });
+  state.phase = 'integrated';
+  saveState(dir, state);
+  event(dir, { type: 'integrated', commit: git(['rev-parse', 'HEAD'], ctx.root).out, human_approved: Boolean(args['human-approved']) });
+  out({ id: task.id, phase: 'integrated', files });
+}
+function mergeTask(ctx, dir, state, task) {
   // 統合のコミットは利用者の名義で作る。名義が無いと merge が失敗し、競合と取り違えるので先に確かめる
   if (!git(['var', 'GIT_COMMITTER_IDENT'], ctx.root, { allowFail: true }).ok) throw new OrgError('git committer identity is not configured in the orchestrator repository; set user.name and user.email, then integrate again');
   const m = git(['merge', '--no-ff', '--no-edit', '-m', `agent-org: integrate ${task.id}`, state.branch], ctx.root, { allowFail: true });
@@ -732,11 +814,6 @@ function cmdIntegrate(args) {
     event(dir, { type: 'integrate-conflict', files: conflicted });
     throw new OrgError(`merge conflict while integrating ${task.id} (${conflicted.join(', ')}); resolve by a follow-up task`, 3);
   }
-  git(['worktree', 'remove', '--force', state.worktree], ctx.root, { allowFail: true });
-  state.phase = 'integrated';
-  saveState(dir, state);
-  event(dir, { type: 'integrated', commit: git(['rev-parse', 'HEAD'], ctx.root).out, human_approved: Boolean(args['human-approved']) });
-  out({ id: task.id, phase: 'integrated', files });
 }
 
 // ---------- status / abandon / archive / doctor ----------
@@ -792,7 +869,7 @@ function helpHas(bin, args, flags) {
   return Object.fromEntries(flags.map((f) => [f, text.includes(f)]));
 }
 function cmdDoctor() {
-  const report = { node: process.version, depth: Number(process.env.AGENT_ORG_DEPTH || 0), claude_sandbox_available: claudeSandboxAvailable(), engines: {} };
+  const report = { node: process.version, depth: Number(process.env.AGENT_ORG_DEPTH || 0), claude_sandbox_available: claudeSandboxAvailable(), check_sandbox_available: checkSandboxAvailable(), engines: {} };
   const needed = {
     claude: [['--help'], ['--output-format', '--json-schema', '--permission-mode', '--allowedTools', '--disallowedTools', '--max-budget-usd', '--settings', '--model', '--effort']],
     codex: [['exec', '--help'], ['--sandbox', '--ephemeral', '--output-schema', '--output-last-message', '--model', '--config']],

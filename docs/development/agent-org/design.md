@@ -54,11 +54,12 @@ push・リリースなど統括自身が行いうる不可逆な操作は、`org
 ### 4.2 ゲート（順序固定、各段の合否は決定論）
 
 1. **結果の形式**: 実行者・検証者の出力がスキーマに合うか。合わなければその試行は失敗。
-2. **変更範囲**: 差分が `allowed_paths` に収まり、`protected_paths` に触れないか。実行の前後で統括の作業ツリーが変わっていないか。
-3. **客観ゲート**: ポリシーの `required_checks` とタスクの `checks` が全て終了コード 0 か。統括がタスクの `checks` を弱くしても、`required_checks` は外せない。
-4. **独立検証**: 検証者が受入基準ごとに `pass` / `fail` と根拠を返す。1件でも `fail`、根拠の無い `pass`、判定の欠けた基準、`blocker` の所見があれば不合格。客観ゲートが落ちていれば、検証者を起動せずに不合格にする。
+2. **変更範囲**: 差分が `allowed_paths` に収まり、`protected_paths` に触れないか。差分は移動を検出せずに取り、移動元のパスも数える。
+3. **客観ゲート**: ポリシーの `required_checks` とタスクの `checks` が全て終了コード 0 か。統括がタスクの `checks` を弱くしても、`required_checks` は外せない。確認は委任先の書いたコードを走らせるので、bubblewrap の中で走らせる（書き込みは対象のディレクトリと一時領域だけ、通信は遮断、PATH に拒否の代役）。サンドボックスが無ければ、ポリシーの `allow_unsandboxed_checks` が無い限り、委任先のコードで確認を走らせない。
+4. **統括の作業ツリーの前後比較**: 実行と確認の後、検証の後に、統括の作業ツリー・HEAD・`.git` の hook と設定が変わっていないか。
+5. **独立検証**: 検証者が受入基準ごとに `pass` / `fail` と根拠を返す。1件でも `fail`、根拠の無い `pass`、判定の欠けた基準、同じ基準の重複した判定、`blocker` の所見があれば不合格。客観ゲートが落ちていれば、検証者を起動せずに不合格にする。
 
-M0 は 1〜3 を `orgctl gate`、M1〜M3 は 1〜4 を `orgctl verify` で通す。
+M0 は 1〜3 を `orgctl gate`、M1〜M3 は 1〜5 を `orgctl verify` で通す。
 
 ### 4.3 独立性
 
@@ -89,8 +90,8 @@ M0 は 1〜3 を `orgctl gate`、M1〜M3 は 1〜4 を `orgctl verify` で通す
 
 | | Claude Code | Codex CLI |
 |---|---|---|
-| 起動 | `claude -p --output-format json --json-schema <schema> --permission-mode acceptEdits` | `codex exec -C <worktree> -s workspace-write --ephemeral --output-schema <schema> -o <out>` |
-| 隔離 | `--settings` でサンドボックスを注入（Bash の書き込みは作業ディレクトリだけ、通信は `network_allow` だけ、サンドボックス外の実行を禁止） | `workspace-write`（書き込みは作業ディレクトリと一時領域、`.git` は読み取り専用、通信は遮断） |
+| 起動 | `claude -p --output-format json --json-schema <schema> --permission-mode default --allowedTools Read Glob Grep Bash Edit(./**) Write(./**)` | `codex exec -C <worktree> -s workspace-write --ephemeral --output-schema <schema> -o <out>` |
+| 隔離 | `--settings` でサンドボックスを注入（Bash の書き込みは作業ディレクトリだけ、通信は `network_allow` だけ、サンドボックス外の実行を禁止）。Edit と Write はサンドボックスの外で動くので、権限の規則で作業ディレクトリに絞る。範囲の無い `Edit`・`Write` の許可では作業ディレクトリの外へ書けることを実測した（2026-12-03） | `workspace-write`（書き込みは作業ディレクトリと一時領域、`.git` は読み取り専用、通信は遮断） |
 | 委任の禁止 | `--disallowedTools` で `claude`・`codex`・`orgctl`・`git commit`・`git push`・Agent を禁止 | （通信の遮断で入れ子の CLI は API に届かない） |
 | 共通 | 子に `AGENT_ORG_DEPTH=親+1` を渡し、PATH の先頭に `claude`・`codex`・`orgctl` の拒否の代役を置く | 同左 |
 | モデル・推論 | `--model` / `--effort` | `-m` / `-c model_reasoning_effort=` |
@@ -119,6 +120,8 @@ Codex の `workspace-write` サンドボックスの中では、`.git` が読み
 - 1タスク = 1 worktree・1ブランチ（`agent-org/<タスクID>`）。
 - 受付（重複・並列数・範囲の重なりの判定）は、台帳全体で1つの排他の内側で行う。実行中のタスク同士の `allowed_paths` が重なる場合は、後から来た起動を拒否する。
 - 統合（`orgctl integrate`）は、検証に合格した時点から動いていないブランチだけを、統括の作業ツリーへ1本ずつマージする。競合したら統合を中止し、統括が修正タスクにする。
+- 統合は受付の排他の内側で行い、他のタスクが実行中・検証中なら拒む。統合で HEAD が動くと、実行中のタスクの前後比較が、実行者に落ち度の無いまま不合格になるためである。
+- 受付の排他が古くなったとき（持ち主が死んだ、または持ち主の記録が無いまま古い）は、別名へ移してから持ち主を照合し直して外す。照合の間に他のプロセスが取り直した排他を消さないためである。
 
 ## 9. ポリシー
 
@@ -141,7 +144,10 @@ Codex の `workspace-write` サンドボックスの中では、`.git` が読み
 | 相互委任の無限再帰 | 深さの環境変数による `orgctl` の拒否、権限指定、PATH の代役、サンドボックスの通信の遮断 |
 | 同一タスクの重複実行 | 状態・ロック・内容の鍵で拒否 |
 | 並列タスクの衝突 | worktree の分離、受付の排他、範囲の重なりの拒否、統合は1本ずつ |
-| 実行者の範囲外の変更・worktree 外への書き込み | サンドボックス、範囲ゲート、統括の作業ツリーの前後比較 |
+| 実行者の範囲外の変更・worktree 外への書き込み | サンドボックス、Edit と Write の権限の規則、範囲ゲート（移動元を含む）、統括の作業ツリーと `.git` の hook・設定の前後比較 |
+| 委任先のテストに仕込まれたコード | 確認を bubblewrap の中で、通信を遮断し PATH に代役を置いて走らせる。前後比較を確認の後に取る |
+| 統合が他のタスクの前後比較を壊す | 他のタスクの実行中・検証中は統合を拒む |
+| worktree が外から消される | 作り直す前に `git worktree prune` を行う。検証は worktree でなく委任先のブランチを対象にする |
 | 実行者の「完了」の過大報告 | 自己申告を合否に使わない。ゲートと検証が合否を決める |
 | 検証者の甘い判定 | 根拠の無い `pass` を不合格に数える。客観ゲートを先に置く。M3 では別ベンダーで検証する |
 | 統括によるゲート・ポリシーの緩和 | `required_checks`、HEAD とホーム配下だけから読むポリシー、登録時の固定 |

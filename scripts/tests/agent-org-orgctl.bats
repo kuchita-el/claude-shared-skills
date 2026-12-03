@@ -13,7 +13,8 @@ setup() {
   write_stub "$BIN/claude"
   write_stub "$BIN/codex"
   # 試験の環境に bubblewrap が無くても、Claude のサンドボックスが使える前提で動かす（不在時の拒否は別の試験で見る）。
-  printf '#!/bin/sh\nexit 0\n' >"$BIN/bwrap"
+  # 偽の bubblewrap。隔離はせず、`--` の後のコマンドをそのまま走らせる（隔離そのものは実物の試験で確かめる）
+  printf '#!/bin/sh\necho "$*" >>"%s"\nwhile [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n' "$BATS_TEST_TMPDIR/bwrap.log" >"$BIN/bwrap"
   printf '#!/bin/sh\nexit 0\n' >"$BIN/socat"
   chmod +x "$BIN"/*
   export PATH="$BIN:$PATH"
@@ -52,7 +53,9 @@ if (!verify) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, 'made by stub\n');
   if (process.env.STUB_OUTSIDE) fs.writeFileSync(process.env.STUB_OUTSIDE, 'outside\n');
+  if (process.env.STUB_SH) require('child_process').execSync(process.env.STUB_SH, { stdio: 'ignore' });
 }
+if (verify && process.env.STUB_VERIFY_SH) require('child_process').execSync(process.env.STUB_VERIFY_SH, { stdio: 'ignore' });
 let value;
 if (process.env.STUB_RESULT === 'garbage') value = { nonsense: true };
 else if (!verify) value = { status: process.env.STUB_RESULT === 'blocked' ? 'blocked' : 'done', summary: 's', changed_files: [], checks_run: [], open_questions: [], notes: '' };
@@ -125,6 +128,9 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   grep -q 'Bash(claude:\*)' "$STUB_LOG"
   grep -q '"--max-budget-usd","5"' "$STUB_LOG"
   grep -q '"--model","m1","--effort","high"' "$STUB_LOG"
+  # Edit と Write はサンドボックスの外で動くので、権限の規則で worktree に絞る。範囲の無い許可と acceptEdits を使わない
+  grep -q '"Edit(./\*\*)","Write(./\*\*)"' "$STUB_LOG"
+  ! grep -q '"Edit",\|"Write",\|acceptEdits' "$STUB_LOG"
 }
 
 @test "delegate（codex）は workspace-write のサンドボックスで起動し、サンドボックスを外す引数を使わない" {
@@ -386,6 +392,8 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   [ "$status" -eq 2 ]
   [[ "$output" == *"sandbox is unavailable"* ]]
   [ ! -s "$STUB_LOG" ]
+  org status t1
+  [[ "$output" == *'"exec_attempts": 0'* ]]
 }
 
 @test "統括の .git に仕込まれた hook を orgctl の git 呼び出しで走らせない" {
@@ -430,4 +438,144 @@ field() { node -e "const j=JSON.parse(require('fs').readFileSync(0,'utf8'));cons
   [[ "$output" == *"disabled by the policy"* ]]
   org status t1
   [[ "$output" == *'"exec_attempts": 0'* ]]
+}
+
+@test "移動で消えた移動元のパスも、範囲と人間承認の検査に掛かる" {
+  mkdir -p .github && echo ci >.github/ci.yml && git add -A && git commit -q -m ci
+  task_json t2 '"src/"' ''
+  org register "$BATS_TEST_TMPDIR/t2.json"
+  STUB_SH='git mv .github/ci.yml src/ci.yml' org delegate t2 --engine claude
+  [ "$(field phase)" = '"gate_failed"' ]
+  [[ "$output" == *".github/ci.yml: outside allowed_paths"* ]]
+  task_json t3 '"src/", ".github/"' ''
+  org register "$BATS_TEST_TMPDIR/t3.json"
+  STUB_SH='git mv .github/ci.yml src/ci2.yml' org delegate t3 --engine claude
+  org verify t3 --engine claude
+  org integrate t3
+  [ "$status" -eq 4 ]
+  [[ "$output" == *"human approval required for: .github/ci.yml"* ]]
+}
+
+@test "名前が .agent-org で始まるだけのパスは、範囲の検査から外れない" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  STUB_WRITE=.agent-orgrc org delegate t1 --engine claude
+  [ "$(field phase)" = '"gate_failed"' ]
+  [[ "$output" == *".agent-orgrc: outside allowed_paths"* ]]
+}
+
+@test "客観ゲートの確認は、書き込みとネットワークを絞ったサンドボックスで、代役の PATH で走る" {
+  task_json t2 '"src/"' '"command -v claude >/dev/null && claude x; test $? -eq 126"'
+  org register "$BATS_TEST_TMPDIR/t2.json"
+  org delegate t2 --engine claude
+  [ "$(field phase)" = '"gate_passed"' ]
+  grep -q -- '--ro-bind / /' "$BATS_TEST_TMPDIR/bwrap.log"
+  grep -q -- '--unshare-net' "$BATS_TEST_TMPDIR/bwrap.log"
+  ! grep -q -- "--bind $REPO " "$BATS_TEST_TMPDIR/bwrap.log"
+}
+
+@test "確認が統括の作業ツリーへ書いても検知する（前後比較を確認の後に取る）" {
+  task_json t2 '"src/"' "\"echo x >>$REPO/src/a.txt\""
+  org register "$BATS_TEST_TMPDIR/t2.json"
+  org delegate t2 --engine claude
+  [ "$(field phase)" = '"gate_failed"' ]
+  [[ "$output" == *"write outside the worktree"* ]]
+}
+
+@test "実物の bubblewrap の中では、確認は統括の作業ツリーへ書けない" {
+  rm "$BIN/bwrap"
+  command -v bwrap >/dev/null || skip "bubblewrap がこの環境に無い"
+  bwrap --ro-bind / / --unshare-net -- true 2>/dev/null || skip "この環境では bubblewrap の名前空間を作れない"
+  task_json t2 '"src/"' "\"echo x >>$REPO/src/a.txt\""
+  org register "$BATS_TEST_TMPDIR/t2.json"
+  org delegate t2 --engine claude
+  [ "$(field phase)" = '"gate_failed"' ]
+  [[ "$output" == *"failed_checks"* ]]
+  [ "$(cat src/a.txt)" = 'base' ]
+}
+
+@test "確認のサンドボックスが無ければ、明示の許可が無い限り、委任先のコードで確認を走らせない" {
+  local rb="$BATS_TEST_TMPDIR/restricted"
+  mkdir -p "$rb"
+  for t in git node sh sleep env test; do ln -sf "$(command -v $t)" "$rb/$t"; done
+  cp "$BIN/codex" "$rb/codex"
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  PATH="$rb" run node "$SUT" delegate t1 --engine codex
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"without a sandbox"* ]]
+  [ ! -s "$STUB_LOG" ]
+  commit_policy '{"allow_unsandboxed_checks": true}'
+  task_json t2 '"src/"' '"test -f src/new.txt"'
+  org register "$BATS_TEST_TMPDIR/t2.json"
+  PATH="$rb" run node "$SUT" delegate t2 --engine codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"phase": "gate_passed"'* || "$output" == *'"phase":"gate_passed"'* ]]
+}
+
+@test "実行者が統括の .git の hook を書き換えたら、git status に出なくても検知する" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  STUB_OUTSIDE="$REPO/.git/hooks/pre-commit" org delegate t1 --engine claude
+  [ "$(field phase)" = '"gate_failed"' ]
+  [[ "$output" == *"write outside the worktree"* ]]
+}
+
+@test "検証者が統括の作業ツリーへ書き込んだら、検証を不合格にする" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  org delegate t1 --engine claude
+  STUB_VERIFY_SH="echo x >>$REPO/src/a.txt" org verify t1 --engine claude
+  [ "$(field pass)" = 'false' ]
+  [[ "$output" == *"changed while the verifier ran"* ]]
+}
+
+@test "他のタスクの実行中は統合しない" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  org delegate t1 --engine claude
+  org verify t1 --engine claude
+  task_json t2 '"docs/"' ''
+  org register "$BATS_TEST_TMPDIR/t2.json"
+  echo "{\"pid\":$$,\"kind\":\"exec\"}" >.agent-org/runs/t2/lock
+  org integrate t1
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"task t2 is running"* ]]
+  [ ! -e src/new.txt ]
+  rm .agent-org/runs/t2/lock
+  org integrate t1
+  [ "$status" -eq 0 ]
+}
+
+@test "worktree が外から消されても、委任をやり直せ、検証は委任先のブランチを対象にする" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  STUB_EXIT=1 org delegate t1 --engine claude
+  [ "$(field phase)" = '"exec_failed"' ]
+  rm -rf "$AGENT_ORG_WORKTREE_ROOT"/*/worktrees/t1
+  org delegate t1 --engine claude
+  [ "$status" -eq 0 ]
+  [ "$(field phase)" = '"gate_passed"' ]
+  rm -rf "$AGENT_ORG_WORKTREE_ROOT"/*/worktrees/t1
+  org verify t1 --engine claude
+  [ "$status" -eq 0 ]
+  [ "$(field target)" = "\"$(git rev-parse agent-org/t1)\"" ]
+}
+
+@test "検証者が同じ受入基準を2回判定したら、不合格にする" {
+  run node --input-type=module -e "
+    import { aggregateVerdict } from '$SUT';
+    const task = { acceptance: [{ id: 'AC1' }] };
+    const v = { criteria: [{ id: 'AC1', pass: false, evidence: 'broken at src/a.js:1' }, { id: 'AC1', pass: true, evidence: 'looks fine at src/a.js:1' }], issues: [] };
+    console.log(JSON.stringify(aggregateVerdict(task, v)));"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"pass":false'* ]]
+  [[ "$output" == *"judged more than once"* ]]
+}
+
+@test "持ち主の死んだ受付の排他と、持ち主の記録の無い古い排他は外して進む" {
+  org register "$BATS_TEST_TMPDIR/t1.json"
+  mkdir .agent-org/runs/.admission.lock
+  touch -d '2 minutes ago' .agent-org/runs/.admission.lock
+  org delegate t1 --engine claude
+  [ "$status" -eq 0 ]
+  mkdir .agent-org/runs/.admission.lock
+  echo '{"pid":999999,"start":"1"}' >.agent-org/runs/.admission.lock/owner.json
+  org verify t1 --engine claude
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -d .agent-org/runs/.admission.lock* 2>/dev/null)" ]
 }
