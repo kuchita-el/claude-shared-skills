@@ -196,25 +196,35 @@ function withAdmission(ctx, fn) {
       spawnSync('sleep', ['0.1']);
     }
   }
+  const mine = statSync(lockDir).ino;
   try { writeJson(join(lockDir, 'owner.json'), { pid: process.pid, start: pidStart(process.pid) }); return fn(); }
-  finally { rmSync(lockDir, { recursive: true, force: true }); }
+  finally {
+    // 自分の作った排他だけを外す（古いと誤って移され、別のプロセスが取り直した排他を消さない）。
+    let cur = null;
+    try { cur = statSync(lockDir).ino; } catch { /* 既に無い */ }
+    if (cur === mine) rmSync(lockDir, { recursive: true, force: true });
+  }
 }
 
 // 古い受付の排他を外す。持ち主が死んでいるか、持ち主の記録が無いまま古くなった排他だけを外す。
 // 外すときは別名へ移してから持ち主を照合し直す。照合の間に他のプロセスが取り直した排他を消さないためである。
 function lockOwner(dir) { try { return readJson(join(dir, 'owner.json')); } catch { return null; } }
 function removeStaleLock(lockDir) {
+  let before;
+  try { before = statSync(lockDir); } catch { return true; }
   const seen = lockOwner(lockDir);
-  let stale;
-  if (seen) stale = !pidAlive(seen.pid, seen.start);
-  else { try { stale = Date.now() - statSync(lockDir).mtimeMs > 30000; } catch { return true; } }
+  const stale = seen ? !pidAlive(seen.pid, seen.start) : Date.now() - before.mtimeMs > 30000;
   if (!stale) return false;
   const tomb = `${lockDir}.stale-${process.pid}-${Date.now()}`;
   try { renameSync(lockDir, tomb); } catch { return true; }
-  const moved = lockOwner(tomb);
-  if (JSON.stringify(moved) !== JSON.stringify(seen)) {
-    // 照合の間に取り直された排他だった。元へ戻す（戻せなければ、その持ち主は排他を失ったまま終わるが、二重には持たない）。
-    try { renameSync(tomb, lockDir); return false; } catch { /* 既に別のプロセスが取った */ }
+  // 移したものが、古いと判定したその排他か。持ち主の記録だけでは、記録の無い排他どうしを見分けられないので、
+  // inode と更新時刻でも照合する（inode は消した直後に再利用されうるが、取り直した排他の更新時刻は新しい）。
+  let moved = null;
+  try { moved = statSync(tomb); } catch { /* 消えた */ }
+  if (!moved || moved.ino !== before.ino || moved.mtimeMs !== before.mtimeMs || JSON.stringify(lockOwner(tomb)) !== JSON.stringify(seen)) {
+    // 照合の間に取り直された排他だった。元へ戻す。戻せなければ別名のまま残す（その持ち主は、終わるときに他人の排他を消さない）。
+    try { renameSync(tomb, lockDir); } catch { /* 既に別のプロセスが取った */ }
+    return false;
   }
   rmSync(tomb, { recursive: true, force: true });
   return true;
