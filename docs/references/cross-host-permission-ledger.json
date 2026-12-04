@@ -43,5 +43,7 @@
     "verdict": "degraded",
     "plugin": "dev-workflow",
     "host": "codex"
-  }
+  },
+  {"permission": "Bash(node *orgctl.mjs*)", "requiredOperation": "orgctl で、タスクの登録・委任・ゲート・検証・統合・台帳の表示を行う", "witness": "agent-org-dispatch", "narrowerAlternative": "なし。orgctl の各サブコマンドが成果に必要であり、事前に許可するコマンドは orgctl に限っている", "verdict": "necessary", "plugin": "agent-org", "host": "claude"},
+  {"permission": "sandbox escalation for orgctl", "requiredOperation": "Codex の統括が、orgctl を workspace-write の外で実行し、.git への書き込みと別プロセスの CLI の通信を行う", "witness": "agent-org-dispatch", "narrowerAlternative": "セッション全体の danger-full-access より狭い、orgctl の実行ごとの承認を使う。これより狭い代替は無い", "verdict": "degraded", "plugin": "agent-org", "host": "codex"}
 ]

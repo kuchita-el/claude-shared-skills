@@ -1,0 +1,4 @@
+{
+  "name": "agent-org",
+  "description": "実験的。Claude Code と Codex の両方から使える自律型エージェント組織。受入基準の確定・委任・独立検証・修正・報告を、決定論的ディスパッチャ orgctl とスキル orchestrate / delegate で行う。小さなタスクで品質を上げることは示せておらず、Codex のモデルでの実動は未確認。"
+}

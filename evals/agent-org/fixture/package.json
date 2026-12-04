@@ -1,0 +1,9 @@
+{
+  "name": "ledger",
+  "version": "0.1.0",
+  "description": "A tiny personal expense ledger (library + CLI).",
+  "type": "module",
+  "bin": { "ledger": "src/cli.js" },
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}

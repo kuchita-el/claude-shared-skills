@@ -122,6 +122,7 @@ EXPECTED_BATS=(
     growth-skill-inventory.bats
     living-spec-run.bats
     living-spec-release-workflow.bats
+    agent-org-orgctl.bats
 )
 
 BATS_FILES=()
