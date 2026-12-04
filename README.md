@@ -36,7 +36,7 @@ Claude Code と Codex はプラグインのインストール状態を別々に�
 /plugin install domain-design@claude-shared-skills
 /plugin install dependency-insight@claude-shared-skills
 /plugin install living-spec@claude-shared-skills   # 生きた仕様。いまは要求の構造化・整合検査・可視化（任意）
-/plugin install agent-org@claude-shared-skills   # 委任・独立検証・修正を自律で回すエージェント組織（任意）
+/plugin install agent-org@claude-shared-skills   # 実験的。委任・独立検証・修正を自律で回すエージェント組織（任意）
 ```
 
 スコープを指定してインストール先を選択できます:
@@ -96,14 +96,16 @@ cp plugins/dev-workflow/skills/refine-issue/references/dor-default.md /path/to/y
 | event-storming | `/event-storming 注文` | ドメイン名を起点にイベントストーミングを対話的に実施し、集約・コマンド・イベント・状態遷移を洗い出す（引数なしでBig Pictureモード） |
 | domain-modeling | `/domain-modeling 注文` | データ型・状態・コマンド・イベント・ワークフローを擬似言語で定義し、関数型ドメインモデル文書を生成（event-stormingの後続フェーズ） |
 
-### エージェント組織
+### エージェント組織（実験的）
+
+実験的なプラグインです。品質の向上は未実証で、Codex のモデルでの実動は未確認です。
 
 | スキル | コマンド | 説明 |
 |---|---|---|
 | orchestrate | `/agent-org:orchestrate <目標>` | 受入基準の確定・運用モードの選択・Claude Code / Codex への委任・独立検証・修正・報告を自律的に進める |
 | delegate | `/agent-org:delegate <依頼>` | 組織を組まずに、1つの作業の委任か、1つの変更の別文脈・別ベンダーによる独立検証を行う |
 
-導入の前提（サンドボックス、Codex を統括にするときの権限）は `plugins/agent-org/README.md` を参照してください。
+導入の前提（サンドボックス、Codex を統括にするときの権限）と、実験的の表示を外す条件は `plugins/agent-org/README.md` を参照してください。
 
 ### 依存関係
 
