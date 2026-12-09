@@ -31,6 +31,10 @@
     {
       "name": "living-spec",
       "source": "./plugins/living-spec"
+    },
+    {
+      "name": "agent-org",
+      "source": "./plugins/agent-org"
     }
   ]
 }

@@ -1,0 +1,20 @@
+{
+  "name": "agent-org",
+  "skills": "./skills/",
+  "description": "実験的。Claude Code と Codex の両方から使える自律型エージェント組織を提供する Codex プラグイン。",
+  "author": {
+    "name": "Kuchita El"
+  },
+  "repository": "https://github.com/kuchita-el/claude-shared-skills",
+  "interface": {
+    "displayName": "Agent Org",
+    "shortDescription": "実験的。委任・独立検証・修正・報告を自律的に進めます。",
+    "longDescription": "実験的なプラグインです。受入基準を確定し、規模とリスクで運用モードを選び、Claude Code や Codex の実行者へ委任し、別の文脈で検証して修正し、報告します。隔離・試行回数・予算・人間承認は orgctl が決定論的に強制します。品質の向上は未実証で、Codex のモデルでの実動は未確認です。",
+    "developerName": "Kuchita El",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Write"
+    ],
+    "defaultPrompt": "orchestrate で、この目標を受入基準から報告まで進めてください。"
+  }
+}
