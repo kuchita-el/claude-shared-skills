@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "orgctl2": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/server.mjs"
+      ],
+      "default_tools_approval_mode": "approve",
+      "env": {
+        "ORGSPIKE_ORGCTL": "/home/kuchita/Development/claude-shared-skills/.worktrees/1106-mcp-spike/plugins/agent-org/scripts/orgctl.mjs"
+      }
+    }
+  }
+}
