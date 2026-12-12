@@ -5,7 +5,8 @@ set -uo pipefail
 repo=$1; name=$2; prompt=$3; shift 3
 spike="$(cd "$(dirname "$0")/.." && pwd)"
 logs="${SPIKE_ROOT:-$TMPDIR/spike1106}/logs"; mkdir -p "$logs"
-settings="${SPIKE_CLAUDE_SETTINGS:-{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true,\"allowUnsandboxedCommands\":false}}}"
+default_settings='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}'
+settings="${SPIKE_CLAUDE_SETTINGS:-$default_settings}"
 cd "$repo"
 claude -p "$prompt" --plugin-dir "$spike/plugin" --setting-sources project --settings "$settings" \
   --output-format stream-json --verbose --model "${SPIKE_MODEL:-sonnet}" --no-session-persistence "$@" \

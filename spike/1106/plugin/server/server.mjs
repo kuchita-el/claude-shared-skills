@@ -204,7 +204,7 @@ async function callTool(name, a, meta) {
     const message = `agent-org の反映の承認\nタスク: ${t.task_id}\n対象: ${t.head}（基点 ${t.base}）\n変わるファイル: ${t.files.join(', ') || '(なし)'}\n承認するなら確認コード ${code} を入力する。`;
     let r;
     try {
-      r = await request('elicitation/create', { mode: 'form', message, requestedSchema: { type: 'object', properties: { code: { type: 'string', title: '確認コード' } }, required: ['code'] } }, 15 * 60 * 1000);
+      r = await request('elicitation/create', { mode: 'form', message, requestedSchema: { type: 'object', properties: { code: { type: 'string', title: '確認コード' } }, required: ['code'] } }, Number(process.env.ORGSPIKE_ELICIT_TIMEOUT_MS) || 15 * 60 * 1000);
     } catch (e) { log('elicitation failed', e.message); throw new Refused(`no human answer (${e.message}); nothing is approved`); }
     log('elicitation answer', r);
     if (r?.action !== 'accept') throw new Refused(`human did not approve (action=${r?.action}); nothing is approved`);
