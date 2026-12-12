@@ -60,7 +60,12 @@ function jobView(id) {
   const p = join(STATE, 'jobs', `${id}.json`);
   if (!existsSync(p)) throw new Refused(`no such job ${id}`);
   const j = readJson(p);
-  if (j.state === 'running' && j.runner_pid && !alive(j.runner_pid, j.runner_start)) j.state = 'interrupted';
+  if (j.state === 'running' && j.runner_pid && !alive(j.runner_pid, j.runner_start)) {
+    j.state = 'interrupted';
+    // 実行役は切り離して起動したプロセスグループの長。実行役だけが落ちて仕事のプロセスが残ると、
+    // 記録（中断）と実際（実行中）が食い違い、起動し直すと二重に走る。グループごと止める。
+    try { process.kill(-j.runner_pid, 'SIGKILL'); j.reaped = true; } catch { j.reaped = false; }
+  }
   if (j.state === 'starting' && Date.now() - Date.parse(j.created) > 10000) j.state = 'interrupted';
   try { j.out_tail = readFileSync(p.replace(/\.json$/, '.out'), 'utf8').slice(-3000); } catch {}
   return j;
