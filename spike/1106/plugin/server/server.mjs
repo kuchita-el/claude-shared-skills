@@ -187,7 +187,7 @@ async function callTool(name, a, meta) {
     for (;;) {
       const j = jobView(a.id);
       if (!['running', 'starting'].includes(j.state) || Date.now() >= until) return text(j);
-      if (meta?.progressToken !== undefined && n % 5 === 0) notify('notifications/progress', { progressToken: meta.progressToken, progress: n, message: `waiting ${a.id}` });
+      if (!process.env.ORGSPIKE_NO_PROGRESS && meta?.progressToken !== undefined && n % 5 === 0) notify('notifications/progress', { progressToken: meta.progressToken, progress: n, message: `waiting ${a.id}` });
       n += 1;
       await new Promise((r) => setTimeout(r, 2000));
     }
@@ -252,7 +252,7 @@ async function handle(m) {
     } else if (m.method === 'ping') result = {};
     else if (m.method === 'tools/list') result = { tools: TOOLS };
     else if (m.method === 'tools/call') {
-      log('call', m.params?.name, m.params?.arguments);
+      log('call', m.params?.name, m.params?.arguments, { progressToken: m.params?._meta?.progressToken ?? null });
       try { result = await callTool(m.params?.name, m.params?.arguments || {}, m.params?._meta); }
       catch (e) { log('refused', m.params?.name, e.message); result = text(e instanceof Refused ? `refused: ${e.message}` : `error: ${e.stack}`, true); }
     } else { send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `method not found: ${m.method}` } }); return; }
