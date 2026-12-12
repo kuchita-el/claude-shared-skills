@@ -62,6 +62,7 @@ function jobView(id) {
   const j = readJson(p);
   if (j.state === 'running' && j.runner_pid && !alive(j.runner_pid, j.runner_start)) j.state = 'interrupted';
   if (j.state === 'starting' && Date.now() - Date.parse(j.created) > 10000) j.state = 'interrupted';
+  try { j.out_tail = readFileSync(p.replace(/\.json$/, '.out'), 'utf8').slice(-3000); } catch {}
   return j;
 }
 function changedFiles(repo, base, head) { return git(repo, ['diff', '--name-only', '--no-renames', base, head]).split('\n').filter(Boolean).sort(); }
