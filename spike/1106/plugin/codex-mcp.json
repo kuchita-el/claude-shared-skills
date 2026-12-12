@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "orgctl": {
+      "command": "node",
+      "args": ["server/server.mjs"],
+      "cwd": ".",
+      "env": { "ORGSPIKE_ORGCTL": "/home/kuchita/Development/claude-shared-skills/.worktrees/1106-mcp-spike/plugins/agent-org/scripts/orgctl.mjs" }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "orgspike",
+  "description": "試作（使い捨て）: agent-org の信頼境界の検証用 MCP サーバ",
+  "mcpServers": {
+    "orgctl": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/server/server.mjs"] }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "orgspike",
+  "description": "試作（使い捨て）: agent-org の信頼境界の検証用 MCP サーバ",
+  "mcpServers": "./codex-mcp.json",
+  "interface": { "displayName": "orgspike", "category": "Developer Tools" }
+}
