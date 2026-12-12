@@ -98,7 +98,7 @@ cp plugins/dev-workflow/skills/refine-issue/references/dor-default.md /path/to/y
 
 ### エージェント組織（実験的）
 
-実験的なプラグインです。品質の向上は未実証で、Codex のモデルでの実動は未確認です。
+実験的なプラグインです。品質の向上は未実証です。Claude Code と Codex を統括・実行者にした組合せは実モデルで動きますが、統括のサンドボックスの中では委任と検証が動かず、実行ごとの承認が要ります。
 
 | スキル | コマンド | 説明 |
 |---|---|---|
