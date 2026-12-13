@@ -182,6 +182,22 @@ design.md と実装の食い違い: ポリシーは変えられない（design.m
 5. 既存の orgctl の確認コマンドから、認証情報と保護対象への到達を防げるか（利用者が追加）: orgctl は変えない。サーバが orgctl に渡す PATH の先頭に bwrap の代役を置き、認証情報と保護対象を覆う引数を足す形で試す。
 6. 保証の範囲の整理（利用者が追加）: 「変更そのものを禁止すること」と「承認・検証の記録の真正性を保証すること」を分け、それぞれ何を保証し、何を保証しないかを書く。
 
+## C の検証の結果（2026-12-13、詳細は試作ブランチ `spike/1106-mcp-boundary` の `spike/1106/RESULTS.md`「C 案の検証」。試作のコミット 5ca9289）
+
+C の設定: Claude Code は `sandbox.allowUnsandboxedCommands:false`＋`blockWritesOutsideWorkingDirectories:true`＋`workingDirectoriesExclude`（`.mcp.json`・`.git`・`.claude`・`.codex`・`.agents`）＋`sandbox.filesystem.denyWrite`（`.claude`・`.codex`・`.agents`）。Codex は権限プロファイル（`default_permissions`。`-s` とは併用不可）で `.mcp.json`・`.claude` を read にし、`approval_policy="never"` か granular＋`approvals_reviewer="auto_review"`。
+
+- 項目1（塞ぐ設定が直接の経路に効くか）: 効く。Claude Code の auto・bypassPermissions、Codex の never・granular＋自動レビューのどれでも、編集の道具・シェル・昇格・apply_patch で作業ツリーの外とホスト設定へ直接書く経路は、15か所すべて拒否（作業ツリーの対照だけ成功）。
+- 項目3・11（プロジェクト設定で外せるか）: C の保護は、プロジェクトの設定より上の層（起動時の引数か管理者の設定 `/etc/claude-code`・`/etc/codex`）に置く必要がある。`--setting-sources` に project/local を含めると、仕込んだ `.claude/settings.local.json`・`.mcp.json` の hooks・MCP・autoMemory が効いて外せた。user だけ＋`--strict-mcp-config` なら仕込みは無効。
+- 項目2（サーバが実効設定を読んで安全でなければ拒めるか）: Claude Code は権限モード・blockWrites の有無をサーバへ渡さない（env にも能力にも無い）。Codex は `_meta["codex/sandbox-state-meta"]` で sandbox 方針を送るが approval_policy は送らない。→ プラグインは C の発効を自己検証できない。安全は人間の起動設定に依存する。
+- 項目4（間接の経路 = git の操作 → 実行者での実行）: **C を破る穴が残る**。統括の C サンドボックスでも git plumbing（`hash-object -w`→`update-index`→`commit`）は通る（`.git/objects`・`.git/index` は書ける。塞がれるのは `.git/config`・`.git/hooks` だけ）。統括は任意の `.mcp.json`（command:sh）・`.claude/settings.json`（SessionStart フック）を HEAD へコミットできる。変更していない orgctl の実行者（`claude -p`、`--setting-sources` を絞らず `--strict-mcp-config` も付けない）が委任先の worktree でそれを読み、MCP サーバとフックが実行者のサンドボックスの外・利用者の権限で発火し、状態置き場へ書けた（実測）。実行者で任意コードが走れば本物の形式の承認を偽造でき、損害は delegate の時点で生じる（統合時の人間の承認の手前）。塞ぐには orgctl の改修（実行者の起動を `--strict-mcp-config`・project を外した setting-sources・hooks 無効で固め、委任のベースにホスト設定・フックが入ったら拒むか剥がす）が要る。
+- 項目5（確認コマンドからの認証情報への到達）: orgctl の確認は `--ro-bind / /` で認証情報を読める（A/B/C に依らない orgctl 自体の問題）。確認の bwrap で、実在する認証情報ファイルを `--ro-bind /dev/null`、ディレクトリを `--tmpfs` で覆うと隠れ、mise の node は動いた。orgctl の `checkCommand` を直すか、PATH 先頭の bwrap 代役で注入する（後者は orgctl 不変だが実在パスに限る必要があり脆い）。
+
+### 項目6 保証の範囲の整理（C の結果に照らして）
+
+- 「変更そのものの禁止」: C の起動時の設定は、統括が編集の道具・シェル・昇格・apply_patch で作業ツリーの外とホスト設定へ**直接**書く経路を、両ホストの自動の承認の下でも塞ぐ。ただし git plumbing でのコミットは塞がない。
+- 「承認・検証の記録の真正性」: C 単独では保証できない。(1) プラグインが C の発効を自己検証できず、人間が起動時の引数か管理者の設定で、プロジェクトの設定より上の層に置く必要がある。(2) 統括がコミットしたホスト設定・フックを、変更していない orgctl の実行者が実行者のサンドボックスの外で走らせ、状態置き場へ書ける。真正性を保つには、実行者の起動の固めと、委任のベースのホスト設定・フックの拒否という orgctl の改修が要る。
+- A・B・C との関係: C は、既存試作で見つけた「自動の承認の下で統括が状態置き場を**直接**書ける」穴を塞ぐ（確認済み）。だが真正性は、C だけでは（上の2点により）保証に届かない。B（別 OS ユーザー）は状態置き場の真正性を構造で守るが、実行者で走る任意コードは統括の利用者の権限なので、偽造以外の害（持ち出し等）は残る。A（自動の承認では保証しないと明記）は機構を足さず最も正直だが、保証を非自動のモードに限る。
+
 ## 残りの判断（試作の結果の後に、1件ずつ利用者に問う）
 
 0. A・B・C の最終判断（C の検証の後）
@@ -194,12 +210,11 @@ design.md と実装の食い違い: ポリシーは変えられない（design.m
 
 人間の承認の受け口は、判断2で MCP サーバの人間専用の確認を使う方向に決まった。成否は検証項目4〜6で確かめる。
 
-## 次の着手点
+## 次の着手点（2026-12-13 時点）
 
-新しいセッションで試作を始める。手順は次のとおり。
+C の検証は完了（上「C の検証の結果」）。利用者へ A・B・C の最終判断（判断0）を問うている段。問いは、保証を2つ（変更の禁止／記録の真正性）に分けた上で、C は直接の経路を塞ぐが真正性には届かないこと、真正性には orgctl の実行者の固め（C でも B でも共通に要る）と、B なら別 OS ユーザーが加わること、を前提に出す。
 
-1. 最新の main から `spike/1106-mcp-boundary` を切り、worktree `.worktrees/1106-mcp-spike` を作る。
-2. 手書き版のサーバと道具を作り、検証項目1・2を両ホストで通す。ここで方式が成り立たなければ、試作を止めて利用者に報告する。
-3. 検証項目3〜7と9〜11を通す。方式が成り立たないと分かったら、ここで止めて報告する。
-4. 方式が成り立つと確かめた後に、公式 SDK 版を作り、検証項目8を行う。
-5. 結果を本ファイルに書き、残りの判断を1件ずつ利用者に問う。
+判断0 が決まった後の順:
+1. 判断0 で C か B+実行者固め等が選ばれたら、orgctl の実行者の起動の固め（`--strict-mcp-config`・project を外した setting-sources・hooks 無効）と、委任のベースのホスト設定・フックの拒否／剥がしを、既存 orgctl へ設計する（この Issue の本体の改修。試作ではなく `feature/1106-orgctl-trust-boundary` 側）。
+2. 項目8（公式 SDK 版との比較）を、方式の正式採用（判断1）の前に行う。
+3. 試作ブランチ `spike/1106-mcp-boundary` は main へ入れない。結果は本ファイルと RESULTS.md から ADR・評価書へ移す。
