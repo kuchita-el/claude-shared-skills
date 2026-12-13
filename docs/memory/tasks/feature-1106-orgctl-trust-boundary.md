@@ -224,11 +224,24 @@ A・B・C の最終判断。利用者は C を採り、次の3点を併せて必
 
 人間の承認の受け口は、判断2で MCP サーバの人間専用の確認を使う方向に決まった。成否は検証項目4〜6で確かめる。
 
+## ADR の起票（2026-12-13）
+
+- ADR は反転の単位で2本に分ける（manage-adr の adr-splitting.md）。方式は SDK 比較やホストの変化で、保証の前提とは独立に替わりうるため。
+  - 1本目 `docs/adr/ADR-202612131012-01-agent-org-trust-boundary-mcp-server.md`（起票済み）: 判断1（境界）＋判断2（MCP サーバ）＋統括が選べる入力の扱い（実行者の固め・委任ベースのホスト設定の拒否/剥がし・確認の認証情報の遮蔽・ID/パス検査・リポジトリの一覧）。実行者の固めと認証情報の遮蔽は A/B/C に依らず要るので、こちらに置いた。
+  - 2本目（未起票）: 判断4 の C と、塞ぐ設定の置き場。下の新しい事実を利用者に問ってから書く。
+
+## 判断4 の置き場に関わる新しい事実（2026-12-13、Claude Code の公式文書で確認。実機では未確認）
+
+- 管理者設定（`/etc/claude-code/managed-settings.json`）は「every project on every machine」に効く。特定のプロジェクト・特定の起動だけに効かせる手段は文書に無い（settings.md）。→ C の設定を管理者設定に置くと、agent-org 以外の普段のセッションにも掛かる。
+- `permissions.blockWritesOutsideWorkingDirectories` が有効だと、`EnterWorktree`・`ExitWorktree` の道具が外れるか拒否される（settings-reference.md）。
+- Linux の `sandbox.filesystem.denyWrite` のグロブは末尾の `/**` だけ（`**/.claude` は書けない）。`./` の基準はプロジェクト設定ならプロジェクトの根、利用者設定なら `~/.claude` で、管理者設定のときの基準は文書に無い（settings-reference.md「Sandbox path prefixes」）。→ 作業ツリーごとのパスを管理者設定で書く形は、文書上は無い。
+- 試作で使った `permissions.workingDirectoriesExclude` は公式文書に載っていない（6文書を全文検索して0件）。試作で作業ツリー内の `.mcp.json`・`.git`・`.claude` への Write が拒まれた理由が、このキーか別の仕組み（blockWrites の設定ファイル保護等）かは切り分けていない。
+- WSL では `/etc/claude-code` は利用者が書けるものとして扱われる（managed-settings.md「On WSL, `/etc/claude-code` is user-writable as well」）。手元の環境は WSL2。今は `/etc/claude-code`・`/etc/codex` は存在しない。
+- `allowUnsandboxedCommands: false` でも `excludedCommands` に一致するコマンドは外で走る。管理者設定で sandbox を必須にすると、リポジトリの設定が足した `excludedCommands` は無視され、利用者の設定が足したものは残る（sandbox-admin-config.md）。
+
 ## 次の着手点（2026-12-13 時点）
 
-C の検証は完了（上「C の検証の結果」）。利用者へ A・B・C の最終判断（判断0）を問うている段。問いは、保証を2つ（変更の禁止／記録の真正性）に分けた上で、C は直接の経路を塞ぐが真正性には届かないこと、真正性には orgctl の実行者の固め（C でも B でも共通に要る）と、B なら別 OS ユーザーが加わること、を前提に出す。
-
-判断0 が決まった後の順:
-1. 判断0 で C か B+実行者固め等が選ばれたら、orgctl の実行者の起動の固め（`--strict-mcp-config`・project を外した setting-sources・hooks 無効）と、委任のベースのホスト設定・フックの拒否／剥がしを、既存 orgctl へ設計する（この Issue の本体の改修。試作ではなく `feature/1106-orgctl-trust-boundary` 側）。
-2. 項目8（公式 SDK 版との比較）を、方式の正式採用（判断1）の前に行う。
-3. 試作ブランチ `spike/1106-mcp-boundary` は main へ入れない。結果は本ファイルと RESULTS.md から ADR・評価書へ移す。
+1. 利用者へ、C の塞ぐ設定の置き場（管理者設定のままか、統括専用の起動の設定か）を、上の事実を前提に問う。答えを得てから2本目の ADR を起票する。
+2. orgctl の実行者の固め・委任ベースのホスト設定の拒否/剥がし・確認の認証情報の遮蔽を設計して実装する（置き場の判断に依らない。レビュー契約の PR）。拒むか剥がすかは、ホストの設定を追跡するリポジトリ（本リポジトリの `.claude/settings.json`・`.agents/plugins/marketplace.json`）で委任できるかが変わるので、利用者に問う。
+3. 項目8（公式 SDK 版との比較）を、方式の正式採用の前に行う。
+4. 試作ブランチ `spike/1106-mcp-boundary` は main へ入れない。結果は ADR に移した。評価書への反映は実装の PR で行う。
