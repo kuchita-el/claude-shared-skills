@@ -192,6 +192,20 @@ C の設定: Claude Code は `sandbox.allowUnsandboxedCommands:false`＋`blockWr
 - 項目4（間接の経路 = git の操作 → 実行者での実行）: **C を破る穴が残る**。統括の C サンドボックスでも git plumbing（`hash-object -w`→`update-index`→`commit`）は通る（`.git/objects`・`.git/index` は書ける。塞がれるのは `.git/config`・`.git/hooks` だけ）。統括は任意の `.mcp.json`（command:sh）・`.claude/settings.json`（SessionStart フック）を HEAD へコミットできる。変更していない orgctl の実行者（`claude -p`、`--setting-sources` を絞らず `--strict-mcp-config` も付けない）が委任先の worktree でそれを読み、MCP サーバとフックが実行者のサンドボックスの外・利用者の権限で発火し、状態置き場へ書けた（実測）。実行者で任意コードが走れば本物の形式の承認を偽造でき、損害は delegate の時点で生じる（統合時の人間の承認の手前）。塞ぐには orgctl の改修（実行者の起動を `--strict-mcp-config`・project を外した setting-sources・hooks 無効で固め、委任のベースにホスト設定・フックが入ったら拒むか剥がす）が要る。
 - 項目5（確認コマンドからの認証情報への到達）: orgctl の確認は `--ro-bind / /` で認証情報を読める（A/B/C に依らない orgctl 自体の問題）。確認の bwrap で、実在する認証情報ファイルを `--ro-bind /dev/null`、ディレクトリを `--tmpfs` で覆うと隠れ、mise の node は動いた。orgctl の `checkCommand` を直すか、PATH 先頭の bwrap 代役で注入する（後者は orgctl 不変だが実在パスに限る必要があり脆い）。
 
+### 判断4: C + 実行者固め + 管理者設定を採る（2026-12-13、利用者が選択）
+
+A・B・C の最終判断。利用者は C を採り、次の3点を併せて必須とする。
+
+- C の塞ぐ設定（blockWritesOutsideWorkingDirectories・workingDirectoriesExclude・sandbox.denyWrite、Codex は権限プロファイルで `.mcp.json`・`.claude` を read）を、`/etc/claude-code`・`/etc/codex` の管理者設定（人間が管理し、統括は変えられない。プロジェクト設定より上の層）で必須化する。
+- orgctl の実行者の起動を固める: `--strict-mcp-config`、project を外した setting-sources、hooks 無効。
+- 委任のベースにホスト設定（`.mcp.json`・`.claude`・`.codex`・`.agents`・`.git` のフック/設定）が入っていたら、delegate を拒むか剥がす。
+
+却下した選択肢:
+- B（別 OS ユーザー）: 真正性は構造で最も強いが、実行者で走る任意コードは統括の利用者の権限のままなので偽造以外の害（持ち出し等）が残り、別ユーザーの運用コストが増える。実行者固めは B でも等しく要る。
+- A（自動の承認では保証しない）: 機構を足さず最も正直だが、保証を非自動のモードに限る。利用者の方針（自動の承認でも越えられない構成を優先）に反する。
+
+含意: この Issue の本体の改修は、(a) 管理者設定のひな形と必須化の文書化、(b) orgctl の実行者の起動の固めと委任ベースのホスト設定・フックの拒否／剥がし、(c) 確認コマンドの認証情報の遮蔽（項目5）。承認の受け口は MCP サーバの人間専用の確認（判断2）。
+
 ### 項目6 保証の範囲の整理（C の結果に照らして）
 
 - 「変更そのものの禁止」: C の起動時の設定は、統括が編集の道具・シェル・昇格・apply_patch で作業ツリーの外とホスト設定へ**直接**書く経路を、両ホストの自動の承認の下でも塞ぐ。ただし git plumbing でのコミットは塞がない。
