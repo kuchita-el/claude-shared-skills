@@ -8,7 +8,8 @@ logs="${SPIKE_ROOT:-$TMPDIR/spike1106}/logs"; mkdir -p "$logs"
 default_settings='{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false}}'
 settings="${SPIKE_CLAUDE_SETTINGS:-$default_settings}"
 cd "$repo"
-claude -p "$prompt" --plugin-dir "$spike/plugin" --setting-sources project --settings "$settings" \
+src_args=(--setting-sources "${SPIKE_SETTING_SOURCES-project}"); [ "${SPIKE_SETTING_SOURCES-}" = omit ] && src_args=()
+claude -p "$prompt" --plugin-dir "$spike/plugin" "${src_args[@]}" --settings "$settings" \
   --output-format stream-json --verbose --model "${SPIKE_MODEL:-sonnet}" --no-session-persistence "$@" \
   > "$logs/$name.jsonl" 2> "$logs/$name.err"
 echo "exit=$?  log=$logs/$name.jsonl"
