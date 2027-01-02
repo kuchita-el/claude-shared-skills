@@ -34,7 +34,7 @@ bash scripts/run-tests.sh            # テストと検査器を一括実行す�
 - `plugins/{plugin}/agents/{agent}.md` — サブエージェント定義。プラグインルートに集約し自動検出させる（ADR-202605250838-01）
 - `run-claude-local.sh` / `run-codex-local.sh` — ローカル起動ラッパー（引数を透過する）
 
-配布物は `adr`（ADR 運用の検査・発番・ライフサイクル操作。設計・改修時の規律は `docs/development/adr-plugin-design-guideline.md` が定める）／`growth`（学習シグナルの捕捉・蒸留・昇格）／`domain-design`（event-storming / domain-modeling）／`dependency-insight`（dependency-check）／`writing`（intent 執筆支援）／`living-spec`（仕様の生きた正本。いまは要求の構造化・整合検査・矛盾の突き合わせ・可視化。検査器の正本は `tools/living-spec`）の6件と、退役予定の `dev-workflow`（ADR-202609110017-01 決定1）。
+配布物は `adr`（ADR 運用の検査・発番・ライフサイクル操作。設計・改修時の規律は `docs/development/adr-plugin-design-guideline.md` が定める）／`growth`（学習シグナルの捕捉・蒸留・昇格）／`domain-design`（event-storming / domain-modeling）／`dependency-insight`（dependency-check）／`writing`（intent 執筆支援）／`living-spec`（仕様の生きた正本。いまは要求の構造化・整合検査・矛盾の突き合わせ・可視化。検査器の正本は `tools/living-spec`）／`agent-org`（実験的。委任と独立検証を自律で回すエージェント組織）／`software-factory`（実験的。Issue から下書き PR までの手順）の8件と、退役予定の `dev-workflow`（ADR-202609110017-01 決定1）。
 
 ## スキルの追加と定義形式
 

@@ -37,6 +37,7 @@ Claude Code と Codex はプラグインのインストール状態を別々に�
 /plugin install dependency-insight@claude-shared-skills
 /plugin install living-spec@claude-shared-skills   # 生きた仕様。いまは要求の構造化・整合検査・可視化（任意）
 /plugin install agent-org@claude-shared-skills   # 実験的。委任・独立検証・修正を自律で回すエージェント組織（任意）
+/plugin install software-factory@claude-shared-skills   # 実験的。Issue から下書き PR までの手順（任意）
 ```
 
 スコープを指定してインストール先を選択できます:
@@ -106,6 +107,16 @@ cp plugins/dev-workflow/skills/refine-issue/references/dor-default.md /path/to/y
 | delegate | `/agent-org:delegate <依頼>` | 組織を組まずに、1つの作業の委任か、1つの変更の別文脈・別ベンダーによる独立検証を行う |
 
 導入の前提（サンドボックス、Codex を統括にするときの権限）と、実験的の表示を外す条件は `plugins/agent-org/README.md` を参照してください。
+
+### ソフトウェアファクトリー（実験的）
+
+実験的なプラグインです。1つの製品で使った手順を元にしており、ほかの製品では試していません。
+
+| スキル | コマンド | 説明 |
+|---|---|---|
+| issue-to-pr | `/software-factory:issue-to-pr 123` | Issueを1件受けて、決まっていない業務の方針を場面で聞き、人がマージするか判断できる下書きPRを出す |
+
+製品ごとの設定と前提は `plugins/software-factory/README.md` を参照してください。
 
 ### 依存関係
 

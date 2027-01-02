@@ -1,0 +1,21 @@
+{
+  "name": "software-factory",
+  "skills": "./skills/",
+  "description": "実験的。Issue を1件受けて、人がマージするか判断できる下書き PR を出すまでの手順を提供する Codex プラグイン。",
+  "author": {
+    "name": "Kuchita El"
+  },
+  "repository": "https://github.com/kuchita-el/claude-shared-skills",
+  "interface": {
+    "displayName": "Software Factory",
+    "shortDescription": "実験的。Issue から下書き PR までを進めます。",
+    "longDescription": "実験的なプラグインです。決まっていない業務の方針を具体的な場面で聞き、実装とは別の AI に規則と差分を確かめさせ、人がマージするか判断できる下書き PR を出します。検査のコマンドや書類の置き場は製品の設定から読みます。Codex での動作は未確認です。",
+    "developerName": "Kuchita El",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": "issue-to-pr で、この Issue を下書き PR まで進めてください。"
+  }
+}

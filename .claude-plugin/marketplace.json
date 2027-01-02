@@ -35,6 +35,10 @@
     {
       "name": "agent-org",
       "source": "./plugins/agent-org"
+    },
+    {
+      "name": "software-factory",
+      "source": "./plugins/software-factory"
     }
   ]
 }
